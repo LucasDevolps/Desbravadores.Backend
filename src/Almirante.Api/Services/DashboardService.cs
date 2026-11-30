@@ -36,7 +36,21 @@ public sealed class DashboardService(AlmiranteDbContext db, DataCivil dataCivil)
             ProximosEventos = await ProximosEventosAsync(hoje, ct),
             AtividadesPlanejadas = await AtividadesPlanejadasAsync(hoje, ct),
             AtividadesRecentes = await AtividadesRecentesAsync(hoje, ct),
+            TaxaConclusao = await TaxaConclusaoAsync(inicial, final, ct),
         };
+    }
+
+    // Issue #238: cada passeio conta uma vez; a situação é a mesma em todos os cadastros do passeio.
+    private async Task<DashboardTaxaConclusaoDto> TaxaConclusaoAsync(DateOnly inicial, DateOnly final, CancellationToken ct)
+    {
+        var situacoes = await Ativos(inicial, final)
+            .GroupBy(e => e.EventoGrupoId)
+            .Select(g => g.Max(e => e.SituacaoOperacional))
+            .ToListAsync(ct);
+        var realizados = situacoes.Count(s => s == SituacaoOperacionalEvento.Realizado);
+        var cancelados = situacoes.Count(s => s == SituacaoOperacionalEvento.Cancelado);
+        return new DashboardTaxaConclusaoDto(EventoRegras.TaxaConclusao(realizados, cancelados), realizados, cancelados,
+            situacoes.Count(s => s == SituacaoOperacionalEvento.Planejado));
     }
 
     private async Task<DashboardFinanceiroDto> FinanceiroAsync(DateOnly inicial, DateOnly final, CancellationToken ct)
@@ -101,7 +115,7 @@ public sealed class DashboardService(AlmiranteDbContext db, DataCivil dataCivil)
         var grupos = passeios.Select(p => p.GrupoId).ToList();
         var cadastros = await db.Eventos.AsNoTracking()
             .Where(e => e.Ativo && grupos.Contains(e.EventoGrupoId))
-            .Select(e => new { e.Id, e.EventoGrupoId, Participantes = e.Membros.Count(m => m.Ativo) })
+            .Select(e => new { e.Id, e.EventoGrupoId, e.SituacaoOperacional, Participantes = e.Membros.Count(m => m.Ativo) })
             .ToListAsync(ct);
         var porGrupo = cadastros.ToLookup(c => c.EventoGrupoId);
 
@@ -113,6 +127,7 @@ public sealed class DashboardService(AlmiranteDbContext db, DataCivil dataCivil)
             Titulo = p.Titulo,
             Local = p.Local,
             QuantidadeParticipantes = porGrupo[p.GrupoId].Sum(c => c.Participantes),
+            Situacao = porGrupo[p.GrupoId].Select(c => c.SituacaoOperacional).DefaultIfEmpty(SituacaoOperacionalEvento.Planejado).Max(),
         }).ToList();
     }
 

@@ -1207,6 +1207,17 @@ namespace Almirante.Api.Data.Migrations
                     b.Property<decimal>("SeguroObrigatorio")
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("SituacaoOperacional")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
+                    b.Property<DateTime?>("SituacaoRegistradaEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("SituacaoRegistradaPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("Titulo")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -1241,10 +1252,14 @@ namespace Almirante.Api.Data.Migrations
 
                     b.HasIndex("EventoReferenciaId");
 
+                    b.HasIndex("SituacaoRegistradaPorUsuarioId");
+
                     b.HasIndex("Ativo", "DataEvento");
 
                     b.ToTable("eventos", null, t =>
                         {
+                            t.HasCheckConstraint("CK_eventos_SituacaoOperacional", "[SituacaoOperacional] IN (1, 2, 3)");
+
                             t.HasCheckConstraint("CK_eventos_grupo", "[EventoReferenciaId] IS NOT NULL OR [EventoGrupoId] = [Id]");
 
                             t.HasCheckConstraint("CK_eventos_valores_nao_negativos", "[TransporteValor] >= 0 AND [AlimentacaoValor] >= 0 AND [SeguroObrigatorio] >= 0 AND [ItensAdicionaisValor] >= 0 AND [ValorPorMembro] >= 0");
@@ -1689,6 +1704,106 @@ namespace Almirante.Api.Data.Migrations
 
                             t.HasCheckConstraint("CK_formacao_historico_EstadoNovoJson", "ISJSON([EstadoNovoJson]) = 1");
                         });
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoSaldoAbertura", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Acao")
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<DateOnly>("DataReferencia")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("DataReferenciaAnterior")
+                        .HasColumnType("date");
+
+                    b.Property<string>("IpResponsavel")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(45)");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<DateTime>("OcorridoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SaldoAberturaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("UsuarioResponsavelId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Valor")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("ValorAnterior")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OcorridoEmUtc");
+
+                    b.HasIndex("SaldoAberturaId");
+
+                    b.HasIndex("UsuarioResponsavelId");
+
+                    b.ToTable("tesouraria_saldo_abertura_historico", (string)null);
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoSituacaoEvento", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EventoGrupoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("EventoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IpResponsavel")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(45)");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<DateTime>("OcorridoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SituacaoAnterior")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SituacaoNova")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("UsuarioResponsavelId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EventoId");
+
+                    b.HasIndex("UsuarioResponsavelId");
+
+                    b.HasIndex("EventoGrupoId", "OcorridoEmUtc");
+
+                    b.ToTable("eventos_situacao_historico", (string)null);
                 });
 
             modelBuilder.Entity("Almirante.Api.Entities.InventarioItem", b =>
@@ -3412,6 +3527,57 @@ namespace Almirante.Api.Data.Migrations
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("Almirante.Api.Entities.SaldoAberturaCaixa", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AtualizadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("AtualizadoPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateOnly>("DataReferencia")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("RegistradoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("RegistradoPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Unico")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("Valor")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("Versao")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AtualizadoPorUsuarioId");
+
+                    b.HasIndex("RegistradoPorUsuarioId");
+
+                    b.HasIndex("Unico")
+                        .IsUnique()
+                        .HasDatabaseName("UX_tesouraria_saldo_abertura_unico");
+
+                    b.ToTable("tesouraria_saldo_abertura", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_tesouraria_saldo_abertura_Unico", "[Unico] = 1");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("Almirante.Api.Entities.Usuario", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4168,6 +4334,11 @@ namespace Almirante.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("EventoReferenciaId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("SituacaoRegistradaPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Almirante.Api.Entities.EventoItemAdicional", b =>
@@ -4285,6 +4456,36 @@ namespace Almirante.Api.Data.Migrations
 
             modelBuilder.Entity("Almirante.Api.Entities.HistoricoFormacao", b =>
                 {
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioResponsavelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoSaldoAbertura", b =>
+                {
+                    b.HasOne("Almirante.Api.Entities.SaldoAberturaCaixa", null)
+                        .WithMany()
+                        .HasForeignKey("SaldoAberturaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioResponsavelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoSituacaoEvento", b =>
+                {
+                    b.HasOne("Almirante.Api.Entities.Evento", null)
+                        .WithMany()
+                        .HasForeignKey("EventoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Almirante.Api.Entities.Usuario", null)
                         .WithMany()
                         .HasForeignKey("UsuarioResponsavelId")
@@ -4644,6 +4845,21 @@ namespace Almirante.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("PublicadaPorUsuarioId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.SaldoAberturaCaixa", b =>
+                {
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("AtualizadoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("RegistradoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Almirante.Api.Entities.Usuario", b =>

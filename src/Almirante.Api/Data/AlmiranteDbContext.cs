@@ -14,7 +14,6 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
     public const string CheckTipoSanguineo =
         "[TipoSanguineo] IS NULL OR [TipoSanguineo] COLLATE Latin1_General_BIN2 IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')";
 
-    /// <summary>Colunas varchar do endereço, iguais em Usuarios e _usuarios_hist (EnderecoCep primeiro).</summary>
     public static readonly (string Coluna, int Tamanho)[] ColunasEndereco =
     [
         (nameof(Usuario.EnderecoCep), Validation.Usuarios.Cep.Digitos),
@@ -34,25 +33,16 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         (nameof(Usuario.EnderecoSiafi), Validation.Usuarios.Endereco.SiafiMaximo),
     ];
 
-    /// <summary>Sem CEP, nenhum campo de endereço; com CEP, 8 dígitos, cidade e UF (duas letras maiúsculas).</summary>
     public static readonly string CheckEndereco =
         "(" + string.Join(" AND ", ColunasEndereco.Select(c => $"[{c.Coluna}] IS NULL")) + ")" +
         " OR ([EnderecoCep] IS NOT NULL AND DATALENGTH([EnderecoCep]) = 8 AND [EnderecoCep] COLLATE Latin1_General_BIN2 NOT LIKE '%[^0-9]%'" +
         " AND [EnderecoLocalidade] IS NOT NULL AND [EnderecoUf] IS NOT NULL AND [EnderecoUf] COLLATE Latin1_General_BIN2 LIKE '[A-Z][A-Z]')";
 
-    /// <summary>
-    /// Sem pagamento registrado, nenhum campo de pagamento (vale para os "Pago" históricos);
-    /// com pagamento, status Pago, data, 0 &lt; ValorPago &lt;= Valor e o responsável pelo registro.
-    /// </summary>
     public const string CheckPagamento =
         "([DataPagamento] IS NULL AND [ValorPago] IS NULL AND [PagamentoRegistradoPorUsuarioId] IS NULL AND [PagamentoRegistradoEmUtc] IS NULL)" +
         " OR ([Status] = 1 AND [DataPagamento] IS NOT NULL AND [ValorPago] > 0 AND [ValorPago] <= [Valor]" +
         " AND [PagamentoRegistradoPorUsuarioId] IS NOT NULL AND [PagamentoRegistradoEmUtc] IS NOT NULL)";
 
-    /// <summary>
-    /// Devolução de evento (issue #209): Saída do membro, ligada ao evento e ao lançamento de origem, com motivo; a justificativa só
-    /// existe depois da baixa. Lançamento comum não tem motivo nem justificativa de devolução.
-    /// </summary>
     public const string CheckDevolucao =
         "([LancamentoOrigemId] IS NULL AND [DevolucaoMotivo] IS NULL AND [DevolucaoJustificativa] IS NULL)" +
         " OR ([LancamentoOrigemId] IS NOT NULL AND [TipoFluxo] = 1 AND [EventoId] IS NOT NULL AND [MembroId] IS NOT NULL" +
@@ -101,11 +91,9 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
     public DbSet<ValidacaoExterna> ValidacoesExternas => Set<ValidacaoExterna>();
     public DbSet<HistoricoFormacao> HistoricoFormacao => Set<HistoricoFormacao>();
 
-    /// <summary>Tipos gravados de <see cref="TipoNotificacao"/>; um tipo novo exige migration que recrie a constraint.</summary>
     public static string CheckNotificacoesTipo =>
         $"[Tipo] IN ({string.Join(", ", Enum.GetValues<TipoNotificacao>().Select(t => (int)t))})";
 
-    /// <summary>Valores gravados de <see cref="ClasseDesbravador"/> (CHECK das colunas Classe).</summary>
     public static string ValoresClasse => string.Join(", ", Enum.GetValues<ClasseDesbravador>().Select(c => (int)c));
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -115,6 +103,7 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         ConfigurarAuditoriaHttp(modelBuilder);
         ConfigurarAlmoxarifado(modelBuilder);
         ConfigurarAutorizacao(modelBuilder);
+        ConfigurarTesouraria(modelBuilder);
 
         modelBuilder.Entity<Usuario>(entity =>
         {
@@ -303,7 +292,10 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
                     "([TransporteEhGratis] = 0 OR [TransporteValor] = 0) AND ([AlimentacaoIndividual] = 0 OR [AlimentacaoValor] = 0) " +
                     "AND [ValorPorMembro] = [TransporteValor] + [AlimentacaoValor] + [SeguroObrigatorio] + [ItensAdicionaisValor]");
                 table.HasCheckConstraint("CK_eventos_grupo", "[EventoReferenciaId] IS NOT NULL OR [EventoGrupoId] = [Id]");
+                table.HasCheckConstraint("CK_eventos_SituacaoOperacional", "[SituacaoOperacional] IN (1, 2, 3)");
             });
+            entity.Property(e => e.SituacaoOperacional).HasConversion<int>().HasDefaultValue(SituacaoOperacionalEvento.Planejado)
+                .HasSentinel((SituacaoOperacionalEvento)0);
             entity.HasKey(e => e.Id);
             entity.HasAlternateKey(e => new { e.Id, e.EventoGrupoId }).HasName("AK_eventos_Id_EventoGrupoId");
             entity.Property(e => e.Titulo).HasColumnType("varchar(150)").HasMaxLength(150).IsUnicode(false).IsRequired();
@@ -324,6 +316,20 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
             entity.HasOne<Evento>().WithMany().HasForeignKey(e => e.EventoReferenciaId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.CriadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.AtualizadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.SituacaoRegistradaPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<HistoricoSituacaoEvento>(entity =>
+        {
+            entity.ToTable(TabelaHistoricoSituacaoEvento);
+            entity.HasKey(h => h.Id);
+            entity.Property(h => h.SituacaoAnterior).HasConversion<int>();
+            entity.Property(h => h.SituacaoNova).HasConversion<int>();
+            entity.Property(h => h.Motivo).HasColumnType("varchar(255)").HasMaxLength(255).IsUnicode(false);
+            entity.Property(h => h.IpResponsavel).HasColumnType("varchar(45)").HasMaxLength(45).IsUnicode(false).IsRequired();
+            entity.HasIndex(h => new { h.EventoGrupoId, h.OcorridoEmUtc });
+            entity.HasOne<Evento>().WithMany().HasForeignKey(h => h.EventoId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Usuario>().WithMany().HasForeignKey(h => h.UsuarioResponsavelId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<EventoMembro>(entity =>

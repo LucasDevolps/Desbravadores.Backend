@@ -751,6 +751,7 @@ em `/api/Me/Eventos`. Contrato completo, exemplos e códigos no Swagger.
 | `PUT` | `/api/Eventos/{id}` | `200` com cadastro, lançamentos e devoluções atualizados |
 | `DELETE` | `/api/Eventos/{id}` | `204` após exclusão lógica auditada |
 | `POST` | `/api/Eventos/{id}/Participantes/{membroId}/Estorno` | `200` com a devolução do valor retido do membro (issue #209) |
+| `PUT` | `/api/Eventos/{id}/Situacao` | `200` com a situação do passeio inteiro (`Planejado`, `Realizado`, `Cancelado`; issue #238) |
 | `POST`/`PUT` | `/api/Lancamentos/{id}/Devolucao` | `200` baixa/correção da devolução (`financeiro.pagamentos.registrar`) |
 
 **Campo `membros` = `GUID | GUID[]`.** Um único GUID (`"membros": "1111…"`) e um array
@@ -876,6 +877,12 @@ Cada devolução notifica o membro (`DevolucaoEvento`, ver [`docs/notificacoes.m
   o `valorPago` não passa do novo valor, o saldo que faltava é cancelado (o lançamento continua `Pago`) e não
   há devolução; na zeragem, devolve tudo o que foi pago. As cobranças em aberto acompanham o novo valor, ou
   são canceladas no zero.
+- **Situação operacional do passeio** (`PUT /api/Eventos/{id}/Situacao`, corpo `{ situacao, versao, motivo? }`, permissão
+  `eventos.editar`, issue #238): grava `Planejado`, `Realizado` ou `Cancelado` em todos os cadastros ativos do mesmo
+  `eventoGrupoId`, sob o lock do passeio e com a `versao` do cadastro informado (409 se desatualizada). `Realizado` só a partir da
+  data do passeio. Passeios existentes começam como `Planejado`, e um cadastro novo num passeio herda a situação dele. Cada
+  mudança vai para `eventos_situacao_historico` por trigger, com responsável, IP e motivo. A situação não mexe em participantes
+  nem em lançamentos e alimenta a taxa de conclusão do [Dashboard](#dashboard).
 - **Estorno do participante** (`POST /api/Eventos/{id}/Participantes/{membroId}/Estorno`, corpo
   `{ "motivo", "versao" }`, `eventos.editar`): gera a devolução de tudo o que o membro ainda tem retido
   (`valorPago − devoluções já geradas`), sem mexer no valor do evento nem nos demais. `409` se não há nada a
@@ -1100,9 +1107,14 @@ Os dois blocos usam só cadastros ativos, contam cada passeio uma vez e não dep
   decrescente, depois `local` e `eventoGrupoId`. Os demais campos seguem a regra de `proximosEventos`.
 
 `titulo` (também em `proximosEventos`) vem dos cadastros ativos do passeio, o primeiro em ordem alfabética quando
-divergem; data e local já são iguais entre os cadastros de um passeio. O cadastro de evento não tem situação
-operacional (realizada, cancelada etc.), então a resposta não traz situação nem taxa de conclusão. Essa taxa depende
-de a Secretaria definir esses estados. O status dos lançamentos do evento é dado financeiro e não entra aqui.
+divergem; data e local já são iguais entre os cadastros de um passeio. Cada item traz `situacao` (`Planejado`,
+`Realizado` ou `Cancelado`), a situação operacional do passeio (issue #238). O status dos lançamentos do evento é dado
+financeiro e não entra aqui.
+
+**Taxa de conclusão.** `taxaConclusao` (issue #238) considera os passeios (cada `eventoGrupoId` uma vez) com cadastro
+ativo e data no `periodo` do Dashboard: `taxa` = realizados ÷ (realizados + cancelados), de 0 a 1 com quatro casas, além
+de `realizados`, `cancelados` e `planejados`. Planejados não entram na conta. Sem passeio realizado nem cancelado no
+período, `taxa` é `null`. A situação é registrada em `PUT /api/Eventos/{id}/Situacao` (ver [Eventos](#eventos)).
 
 ## Tesouraria
 
@@ -1139,9 +1151,18 @@ sem data ou valor de pagamento não entram. Por isso o mês atual coincide com `
 (lançamentos ativos, status `Pago`, `dataPagamento` e `valorPago` preenchidos). Pagamentos de qualquer mês entram,
 inclusive anteriores às seis competências de `receitasDespesas`. Pendências, atrasos, excluídos e "Pago" históricos sem
 data ou valor de pagamento ficam de fora: esses só passam a contar depois de regularizados por
-`POST /api/Lancamentos/{id}/Pagamento`. O valor pode ser negativo e é zero sem movimentação. **Saldo de abertura:** por
-enquanto não existe; o saldo parte de zero no primeiro pagamento registrado no sistema. O registro de um saldo inicial
-fica para a issue #239, que depende da confirmação da Tesouraria.
+`POST /api/Lancamentos/{id}/Pagamento`. O valor pode ser negativo e é zero sem movimentação.
+
+**Saldo de abertura (issue #239).** Quando o clube já tinha dinheiro (ou dívida) antes de usar o sistema, a Tesouraria
+registra um saldo de abertura único, com `valor` (pode ser negativo) e `dataReferencia` (não futura), em
+`PUT /api/Tesouraria/SaldoAbertura` (`financeiro.pagamentos.registrar`). O primeiro registro vai sem `versao` (201). A
+correção exige a `versao` da consulta e uma `justificativa` (200); `409` se a versão estiver desatualizada ou se o estado
+não corresponder (versão sem saldo, saldo sem versão). Com o saldo registrado, `saldoEmCaixa` = saldo de abertura +
+pagamentos com `dataPagamento` a partir da data de referência (inclusive). Sem ele, o cálculo é o de todo o histórico.
+O saldo de abertura não é lançamento: `receitaMes`, `despesasMes`, `receitasDespesas` e o financeiro do Dashboard não
+mudam. `GET /api/Tesouraria/SaldoAbertura` (404 sem registro) e `GET /api/Tesouraria/SaldoAbertura/Historico`
+(`financeiro.tesouraria.consultar`) mostram o saldo e cada registro ou correção, com valor e data anteriores, responsável
+e justificativa, gravados por trigger em `tesouraria_saldo_abertura_historico`.
 
 **Receita do mês.** `receitaMes` é o total das entradas pagas no mês civil atual do clube, do dia 1 até o fim do mês:
 soma o `valorPago` (o valor efetivamente recebido, não o previsto) dos lançamentos ativos com `tipoFluxo` `Entrada`,
