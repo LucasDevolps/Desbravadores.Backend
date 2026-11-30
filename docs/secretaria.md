@@ -46,6 +46,65 @@ documento mudou depois da consulta, a resposta é 409 (rowversion, como em event
 `DELETE` recebe `justificativa` (1–255) e `versao` no corpo. A exclusão é lógica: o registro e o histórico continuam no banco, mas a
 listagem e o detalhe deixam de oferecer o documento.
 
+### Exportação (issue #231)
+
+`GET /api/Secretaria/Documentos/{id}/exportar?formato=pdf|md|docx|xlsx` (`secretaria.documentos.consultar`) baixa a última versão salva,
+com o MIME do formato e `Content-Disposition: attachment` no nome do título salvo, sem os caracteres que os sistemas de arquivos recusam.
+
+| Estrutura do Markdown salvo | Formatos (`formatosExportacao`) |
+| --- | --- |
+| Textual: há parágrafos, listas, citações ou código, mesmo com tabelas no meio (uma ata com uma tabela) | `pdf`, `md`, `docx` |
+| Tabular: só tabelas, com títulos de seção opcionais (lista de presença, planilha de custos) | `pdf`, `md`, `xlsx` |
+
+- A estrutura é calculada com o Markdig e gravada em `EstruturaConteudo` a cada criação e edição. Nos documentos gravados antes da
+  #231, ela é calculada na leitura.
+- `formatosExportacao` vem na listagem e no detalhe, para o editor e a grade oferecerem as mesmas opções.
+- **MD:** o Markdown salvo, em UTF-8.
+- **DOCX:** títulos, parágrafos (com negrito, itálico e código), listas, citações e tabelas nativas editáveis, com o cabeçalho em
+  negrito.
+- **XLSX:** uma aba por tabela, na ordem do documento, com o nome do título de seção anterior. Cada valor fica numa célula de texto
+  (nada vira fórmula, nem `=SOMA(...)`), e as células vazias mantêm a posição.
+- **PDF:** gerado sem dependências, com as fontes-padrão Courier e Courier-Bold na code page 1252 (a mesma do banco, então os
+  acentos saem certos). Tem quebra de linha e de página, e as tabelas ficam alinhadas em colunas.
+- **Erros:** formato desconhecido ou ausente dá 400 com `formatosValidos`; formato incompatível dá 400 com `formatosExportacao`; e
+  documento excluído ou inexistente dá 404. Em nenhum desses casos sai arquivo.
+- Imagens do Markdown aparecem como `[imagem: texto alternativo]`. Nada é buscado fora da API.
+
+### Importação e templates (issues #229, #230 e #246–#248)
+
+`POST /api/Secretaria/Documentos/Importacao` (`secretaria.documentos.criar`, `multipart/form-data`) recebe um único `arquivo` (até 10 MB)
+e o `modo`, e devolve `{ modo, markdown, avisos }`. **Nada é gravado:** o documento só entra no acervo quando o editor salva pelo
+`POST /api/Secretaria/Documentos`, com o título e o tipo escolhidos. O arquivo é lido em memória e descartado, sem arquivo temporário.
+Nome e conteúdo do arquivo não vão para os logs, e no diário HTTP o campo do arquivo é omitido.
+
+- **DOCX:** títulos (pelos estilos Heading/Título e pelo nível de tópico), parágrafos com negrito e itálico, listas com marcador ou
+  numeradas e tabelas do corpo. Cabeçalhos, rodapés, propriedades e imagens ficam de fora, e as imagens geram aviso.
+- **XLSX:** uma seção `## nome da aba` por aba visível, com as linhas e colunas preenchidas em tabela e as células vazias mantidas.
+  - Usa o valor em cache das fórmulas; nenhuma fórmula, macro ou referência externa é executada.
+  - Fórmula sem valor salvo fica em branco e gera aviso. Abas ocultas ficam de fora e geram aviso.
+  - Datas com formato de data saem como `dd/MM/yyyy`.
+- **PDF:** usa a camada de texto nas páginas digitais e o reconhecimento de texto (OCR, Tesseract em português) nas páginas
+  escaneadas.
+  - Palavras com confiança abaixo de `Secretaria:Ocr:ConfiancaMinima` (padrão 60) saem como `palavra (?)` e geram aviso de revisão.
+  - O Tesseract roda como processo local, com a imagem da página pelo stdin, sem serviço externo e com tempo limite por página. A
+    imagem da API instala `tesseract-ocr` e `tesseract-ocr-por`.
+  - Sem OCR disponível (`Secretaria:Ocr:Executavel` vazio ou ausente), as páginas escaneadas ficam de fora com aviso.
+- **Modo `template`:** só a estrutura reutilizável, montada a partir de elementos reconhecidos. Nenhum valor da origem é copiado.
+  - Ficam os títulos com cara de rótulo; título com dígitos, `@` ou longo demais vira `Seção N`.
+  - Campos `Rótulo: valor` viram `**Rótulo:** {{rotulo}}`.
+  - Tabelas mantêm só o cabeçalho e uma linha em branco. Cabeçalho com dado vira `Coluna N`.
+  - Nas planilhas, as abas viram `Tabela N`, porque o nome da aba pode ter dado.
+  - Parágrafos livres, linhas de tabela, itens sem rótulo, imagens, cabeçalhos, rodapés e abas ocultas são descartados.
+  - Os avisos orientam a revisão sem repetir o texto de origem.
+- **Erros** (com `motivo` em `ProblemDetails`):
+  - `400`: arquivo ou `modo` ausente/inválido;
+  - `413` (`limite`): mais de 10 MB, mais de 100 MB descompactados, mais de 2.000 entradas no pacote, mais de 200 páginas, mais de
+    200.000 células ou texto acima do limite de um documento;
+  - `415` (`formato`): extensão não suportada ou conteúdo que não corresponde a ela;
+  - `422` (`protegido`, `corrompido`, `ilegivel` ou `tempo`): arquivo com senha, danificado, sem texto aproveitável ou conversão acima
+    de 90 s.
+- Caracteres fora da code page 1252 (emojis) são trocados para que o resultado possa ser salvo, com aviso.
+
 ## Permissões
 
 As cinco permissões ficam no módulo "Secretaria" do catálogo. Na matriz inicial, só ADM, DIR, DIRA e SEC as recebem. No banco existente,

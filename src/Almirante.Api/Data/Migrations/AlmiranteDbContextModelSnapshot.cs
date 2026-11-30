@@ -938,6 +938,9 @@ namespace Almirante.Api.Data.Migrations
                     b.Property<Guid>("CriadoPorUsuarioId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("EstruturaConteudo")
+                        .HasColumnType("int");
+
                     b.Property<bool>("Excluido")
                         .HasColumnType("bit");
 
@@ -998,6 +1001,8 @@ namespace Almirante.Api.Data.Migrations
                     b.ToTable("secretaria_documentos", null, t =>
                         {
                             t.HasCheckConstraint("CK_secretaria_documentos_Datas", "[AtualizadoEmUtc] >= [CriadoEmUtc]");
+
+                            t.HasCheckConstraint("CK_secretaria_documentos_Estrutura", "[EstruturaConteudo] IS NULL OR [EstruturaConteudo] IN (1, 2)");
 
                             t.HasCheckConstraint("CK_secretaria_documentos_Exclusao", "([Excluido] = 1 AND [MotivoExclusao] IS NOT NULL AND [ExcluidoPorUsuarioId] IS NOT NULL AND [ExcluidoEmUtc] IS NOT NULL) OR ([Excluido] = 0 AND [MotivoExclusao] IS NULL AND [ExcluidoPorUsuarioId] IS NULL AND [ExcluidoEmUtc] IS NULL)");
                         });

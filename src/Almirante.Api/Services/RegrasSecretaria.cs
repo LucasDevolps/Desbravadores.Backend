@@ -37,12 +37,13 @@ public static class RegrasSecretaria
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonico)));
     }
 
-    public static DocumentoResumoDto Resumo(DocumentoSecretaria d, PessoaResumoDto autor) => new()
+    public static DocumentoResumoDto Resumo(DocumentoSecretaria d, PessoaResumoDto autor, Secretaria.EstruturaDocumento estrutura) => new()
     {
         Id = d.Id, Titulo = d.Titulo, Tipo = d.Tipo, Autor = autor,
         CriadoEmUtc = DateTime.SpecifyKind(d.CriadoEmUtc, DateTimeKind.Utc),
         AtualizadoEmUtc = DateTime.SpecifyKind(d.AtualizadoEmUtc, DateTimeKind.Utc),
         Versao = EventoRegras.VersaoParaTexto(d.Versao),
+        FormatosExportacao = Secretaria.ExportadorDocumento.Formatos(estrutura),
     };
 
     public static DocumentoDto Detalhe(DocumentoSecretaria d, PessoaResumoDto autor) => new()
@@ -51,5 +52,10 @@ public static class RegrasSecretaria
         CriadoEmUtc = DateTime.SpecifyKind(d.CriadoEmUtc, DateTimeKind.Utc),
         AtualizadoEmUtc = DateTime.SpecifyKind(d.AtualizadoEmUtc, DateTimeKind.Utc),
         Versao = EventoRegras.VersaoParaTexto(d.Versao),
+        FormatosExportacao = Secretaria.ExportadorDocumento.Formatos(Estrutura(d)),
     };
+
+    // Issue #231: a estrutura gravada; documento anterior à #231 (sem estrutura gravada) é avaliado pelo conteúdo.
+    public static Secretaria.EstruturaDocumento Estrutura(DocumentoSecretaria d) =>
+        d.EstruturaConteudo is { } e ? (Secretaria.EstruturaDocumento)e : Secretaria.DocumentoMarkdown.Estrutura(d.Conteudo);
 }

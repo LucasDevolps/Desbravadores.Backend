@@ -118,8 +118,11 @@ public sealed class SecretariaTests(AlmiranteApiFactory factory) : IClassFixture
         };
         var autor = new PessoaResumoDto(Guid.NewGuid(), "Secretária");
 
-        var resumo = RegrasSecretaria.Resumo(documento, autor);
+        var resumo = RegrasSecretaria.Resumo(documento, autor, Services.Secretaria.EstruturaDocumento.Tabular);
         var detalhe = RegrasSecretaria.Detalhe(documento, autor);
+
+        Assert.Equal(["pdf", "md", "xlsx"], resumo.FormatosExportacao);
+        Assert.Equal(["pdf", "md", "docx"], detalhe.FormatosExportacao);
 
         Assert.Equal(VersaoValida, resumo.Versao);
         Assert.Equal(DateTimeKind.Utc, resumo.CriadoEmUtc.Kind);
@@ -204,7 +207,7 @@ public sealed class SecretariaTests(AlmiranteApiFactory factory) : IClassFixture
         Assert.Equal(esperado, obtido);
 
         var item = pagina1["items"]![0]!.AsObject();
-        Assert.Equal(["atualizadoEmUtc", "autor", "criadoEmUtc", "id", "tipo", "titulo", "versao"], item.Select(p => p.Key).Order());
+        Assert.Equal(["atualizadoEmUtc", "autor", "criadoEmUtc", "formatosExportacao", "id", "tipo", "titulo", "versao"], item.Select(p => p.Key).Order());
         Assert.Equal("Ata recente", (string)item["titulo"]!);
         Assert.Equal(autor.Id, (Guid)item["autor"]!["id"]!);
         Assert.Equal(VersaoValida, (string)item["versao"]!);
@@ -291,7 +294,7 @@ public sealed class SecretariaTests(AlmiranteApiFactory factory) : IClassFixture
     private static readonly DocumentoDto DtoFalso = new()
     {
         Id = Guid.NewGuid(), Titulo = "Ata", Tipo = "Ata", Conteudo = "# Ata", Autor = new PessoaResumoDto(Guid.NewGuid(), "Secretária"),
-        Versao = VersaoValida,
+        Versao = VersaoValida, FormatosExportacao = ["pdf", "md", "docx"],
     };
 
     private static Controllers.SecretariaDocumentosController Controller(SenderFalso sender, Guid usuarioId)

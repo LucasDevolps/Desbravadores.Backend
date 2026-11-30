@@ -24,6 +24,7 @@ public partial class AlmiranteDbContext
                     "([Excluido] = 1 AND [MotivoExclusao] IS NOT NULL AND [ExcluidoPorUsuarioId] IS NOT NULL AND [ExcluidoEmUtc] IS NOT NULL)" +
                     " OR ([Excluido] = 0 AND [MotivoExclusao] IS NULL AND [ExcluidoPorUsuarioId] IS NULL AND [ExcluidoEmUtc] IS NULL)");
                 table.HasCheckConstraint("CK_secretaria_documentos_Datas", "[AtualizadoEmUtc] >= [CriadoEmUtc]");
+                table.HasCheckConstraint("CK_secretaria_documentos_Estrutura", "[EstruturaConteudo] IS NULL OR [EstruturaConteudo] IN (1, 2)");
             });
             entity.HasKey(d => d.Id);
             Varchar(entity.Property(d => d.Titulo), RegrasSecretaria.TituloMaximo).IsRequired();

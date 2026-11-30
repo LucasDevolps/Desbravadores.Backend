@@ -42,6 +42,76 @@ public sealed class SecretariaDocumentosController(ISender mediator) : Controlle
             ? Ok(dto)
             : NotFound(new ProblemDetails { Title = "Documento não encontrado.", Status = StatusCodes.Status404NotFound });
 
+    [HttpGet("{id:guid}/exportar")]
+    [RequerPermissao(Permissoes.SecretariaDocumentosConsultar)]
+    [EndpointSummary("Baixa a última versão salva do documento em PDF, MD, DOCX ou XLSX (issue #231).")]
+    [EndpointDescription("formato (query): pdf e md para qualquer documento; docx para documentos com texto; xlsx para documentos formados só por " +
+        "tabelas (com títulos de seção opcionais), uma aba por tabela na ordem em que aparecem, com cada valor numa célula de texto. Os " +
+        "formatos permitidos vêm em formatosExportacao na listagem e no detalhe. Resposta: o arquivo, com o MIME do formato e " +
+        "Content-Disposition attachment no nome do título salvo. 400 (ProblemDetails, sem arquivo) para formato desconhecido (formatosValidos) " +
+        "ou incompatível com o documento (formatosExportacao); 404 para documento inexistente ou excluído.")]
+    [ProducesResponseType<FileContentResult>(StatusCodes.Status200OK, "application/pdf", "text/markdown",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Exportar(Guid id, [FromQuery] string? formato, CancellationToken cancellationToken) =>
+        await mediator.Send(new ExportarDocumentoQuery(id, formato), cancellationToken) is { } arquivo
+            ? File(arquivo.Conteudo, arquivo.ContentType, arquivo.Nome)
+            : NotFound(new ProblemDetails { Title = "Documento não encontrado.", Status = StatusCodes.Status404NotFound });
+
+    [HttpPost("Importacao")]
+    [RequerPermissao(Permissoes.SecretariaDocumentosCriar)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(Services.Secretaria.ImportadorDocumento.TamanhoMaximo + 64 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = Services.Secretaria.ImportadorDocumento.TamanhoMaximo + 64 * 1024)]
+    [EndpointSummary("Converte um DOCX, XLSX ou PDF em Markdown editável, sem gravar nada (issues #229, #230 e #246–#248).")]
+    [EndpointDescription("multipart/form-data com um único arquivo (até 10 MB) e modo = documento (o conteúdo pronto, editável) ou template (só " +
+        "a estrutura reutilizável, com marcadores como {{data}}; nenhum valor preenchido é devolvido). DOCX: títulos, parágrafos, listas e " +
+        "tabelas do corpo (cabeçalhos, rodapés e imagens ficam de fora). XLSX: uma seção por aba visível, com os valores exibidos/em cache das " +
+        "fórmulas (nenhuma fórmula, macro ou referência externa é executada). PDF: camada de texto e, nas páginas escaneadas, reconhecimento " +
+        "de texto em português; trechos incertos ficam marcados com (?). Resposta 200: { modo, markdown, avisos }. Para gravar, use o POST " +
+        "deste recurso com o título e o tipo escolhidos. 400: arquivo ou modo ausente/inválido; 413: tamanho, páginas ou células acima do " +
+        "limite; 415: formato não suportado ou conteúdo que não corresponde à extensão; 422: arquivo protegido por senha, danificado, sem " +
+        "texto aproveitável ou conversão acima do tempo limite (campo motivo).")]
+    [ProducesResponseType<Services.Secretaria.ResultadoImportacao>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status413PayloadTooLarge)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status415UnsupportedMediaType)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<Services.Secretaria.ResultadoImportacao>> Importar(IFormFile? arquivo, [FromForm] string? modo,
+        CancellationToken cancellationToken)
+    {
+        var normalizado = Services.Secretaria.ImportadorDocumento.NormalizarModo(modo);
+        var erros = new Dictionary<string, string[]>();
+        if (arquivo is null || arquivo.Length == 0)
+        {
+            erros["arquivo"] = ["Envie um arquivo (.docx, .xlsx ou .pdf)."];
+        }
+
+        if (normalizado is null)
+        {
+            erros["modo"] = ["modo deve ser documento ou template."];
+        }
+
+        if (erros.Count > 0)
+        {
+            return ValidationProblem(new ValidationProblemDetails(erros) { Title = "Dados inválidos.", Status = StatusCodes.Status400BadRequest });
+        }
+
+        if (arquivo!.Length > Services.Secretaria.ImportadorDocumento.TamanhoMaximo)
+        {
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new ProblemDetails
+            {
+                Title = "Arquivo grande demais.", Status = StatusCodes.Status413PayloadTooLarge, Detail = "O limite de importação é de 10 MB.",
+                Extensions = { ["motivo"] = "limite" },
+            });
+        }
+
+        using var memoria = new MemoryStream((int)arquivo.Length);
+        await arquivo.CopyToAsync(memoria, cancellationToken);
+        return Ok(await mediator.Send(new ImportarDocumentoRequest(memoria.ToArray(), arquivo.FileName, normalizado!), cancellationToken));
+    }
+
     [HttpPost]
     [RequerPermissao(Permissoes.SecretariaDocumentosCriar)]
     [EndpointSummary("Cria um documento no acervo (autor = usuário autenticado), uma única vez por Idempotency-Key.")]

@@ -126,6 +126,8 @@ builder.Services.AddScoped<InventarioService>();
 builder.Services.AddScoped<DesejosAlmoxarifadoService>();
 builder.Services.AddScoped<ResponsaveisAlmoxarifadoService>();
 builder.Services.AddScoped<SecretariaDocumentosService>();
+builder.Services.Configure<Almirante.Api.Services.Secretaria.OcrOptions>(builder.Configuration.GetSection(Almirante.Api.Services.Secretaria.OcrOptions.Secao));
+builder.Services.AddSingleton<Almirante.Api.Services.Secretaria.IOcr, Almirante.Api.Services.Secretaria.OcrTesseract>();
 builder.Services.AddScoped<SaldoAberturaService>();
 builder.Services.AddLoginRateLimiting(builder.Configuration);
 
