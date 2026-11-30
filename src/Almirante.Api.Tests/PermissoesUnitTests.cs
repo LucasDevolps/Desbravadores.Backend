@@ -14,10 +14,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Almirante.Api.Tests;
 
-/// <summary>
-/// RBAC dinâmico (issue #182) sem pipeline HTTP: catálogo, matriz inicial equivalente às listas estáticas anteriores (issues #127, #159,
-/// #125 e #126), migration congelada, cobertura de todas as actions por uma permissão do catálogo e decisões do handler lidas do banco.
-/// </summary>
 public sealed class PermissoesUnitTests
 {
     private static readonly string[] TodosOsCargos = MatrizInicialAutorizacao.CargosConhecidos;
@@ -64,7 +60,6 @@ public sealed class PermissoesUnitTests
         Assert.Equal(["ADM"], MatrizInicialAutorizacao.Protegidos);
     }
 
-    /// <summary>Mesmos módulos por cargo da matriz estática anterior (issue #127), agora com leitura e escrita separadas.</summary>
     [Fact]
     public void MatrizInicial_PreservaOsAcessosAnteriores()
     {
@@ -81,6 +76,10 @@ public sealed class PermissoesUnitTests
         Assert.Equal([.. TodosOsCargos.Where(r => r != "DS")], ComPermissao(Permissoes.AlmoxarifadoConsultar));
         Assert.Equal(["ADM", "DIR", "SEC"], ComPermissao(Permissoes.UsuariosSenhaAlterarTerceiros));
 
+        // Issue #228: a tela e o acervo da Secretaria só para administrador, diretor, diretor associado e secretário.
+        Assert.All(CatalogoPermissoes.Todas.Where(p => p.Modulo == "Secretaria"), p => Assert.Equal(["ADM", "DIR", "DIRA", "SEC"], ComPermissao(p.Chave)));
+        Assert.Equal(5, CatalogoPermissoes.Todas.Count(p => p.Modulo == "Secretaria"));
+
         // Administração de autorização: só o perfil de sistema, nunca SEC/DIR/DIRA por terem cadastro.
         Assert.All(CatalogoPermissoes.Todas.Where(p => p.ReservadaSistema), p => Assert.Equal(["ADM"], ComPermissao(p.Chave)));
 
@@ -89,7 +88,6 @@ public sealed class PermissoesUnitTests
         Assert.Equal([Permissoes.AlmoxarifadoConsultar], MatrizInicialAutorizacao.Concessoes["SECU"]);
     }
 
-    /// <summary>Tabela-verdade da antiga hierarquia de cadastro, agora como regras por alvo de cada operação sobre outro usuário.</summary>
     [Fact]
     public void RegrasAlvoIniciais_TabelaCompletaDoCadastro()
     {
@@ -114,18 +112,16 @@ public sealed class PermissoesUnitTests
     [Fact]
     public void MigrationAddRbacDinamico_CongelaAMesmaMatriz()
     {
+        // A matriz atual = a congelada na AddRbacDinamico + as capacidades criadas depois, cada uma semeada pela própria migration (#228).
         Assert.Equal(
             MatrizInicialAutorizacao.Concessoes.SelectMany(c => c.Value.Select(p => (c.Key, p))).Order().ToList(),
-            AddRbacDinamico.Concessoes.Select(c => (c.Role, c.Permissao)).Order().ToList());
+            AddRbacDinamico.Concessoes.Select(c => (c.Role, c.Permissao)).Concat(AddSecretariaDocumentos.Concessoes).Order().ToList());
+        Assert.Empty(AddRbacDinamico.Concessoes.Select(c => (c.Role, c.Permissao)).Intersect(AddSecretariaDocumentos.Concessoes));
         Assert.Equal(MatrizInicialAutorizacao.RegrasAlvo.Order().ToList(), AddRbacDinamico.RegrasAlvo.Order().ToList());
         Assert.Contains("COLLATE Latin1_General_BIN2", AddRbacDinamico.SqlConcessoes);
         Assert.Contains("('SEC', 'usuarios.senha.alterar-terceiros', 'DS')", AddRbacDinamico.SqlRegrasAlvo);
     }
 
-    /// <summary>
-    /// Toda action exige exatamente uma permissão do catálogo na própria action, ou é anônima/autoatendimento por desenho. Nenhum
-    /// controller acumula permissão (policies de controller e action são cumulativas: conceder só a leitura precisa liberar o GET).
-    /// </summary>
     [Fact]
     public void TodaActionTemUmaPermissaoDoCatalogo_SemPolicyAcumuladaNoController()
     {

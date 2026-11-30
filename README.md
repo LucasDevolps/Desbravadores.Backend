@@ -37,6 +37,8 @@ O backend está em fase de **MVP funcional** e possui:
 - carga inicial idempotente de um administrador e de lançamentos demonstrativos;
 - Swagger/OpenAPI com suporte a Bearer Token, ligado por padrão só em Development (`Swagger:Enabled` / `SWAGGER_ENABLED`);
 - patrimônio e lista de desejos do almoxarifado ([`docs/almoxarifado.md`](docs/almoxarifado.md));
+- acervo de documentos da Secretaria em Markdown, com criação idempotente, edição com versão e exclusão lógica auditada
+  ([`docs/secretaria.md`](docs/secretaria.md));
 - auditoria de toda chamada HTTP com sanitização e diário em disco ([`docs/auditoria-http.md`](docs/auditoria-http.md));
 - health checks de prontidão e atividade;
 - telemetria com OpenTelemetry por meio do Service Defaults do Aspire, exportada para o console do Aspire nos deploys;

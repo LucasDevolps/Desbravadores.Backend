@@ -2,11 +2,6 @@ using System.Collections.Frozen;
 
 namespace Almirante.Api.Security;
 
-/// <summary>
-/// Chaves técnicas de permissão (issue #182). São contrato com o código: cada endpoint declara a capacidade que exige com
-/// <see cref="RequerPermissaoAttribute"/>, e o banco decide quais cargos a recebem (CargoPermissoes). Inserir uma chave nova no banco não cria
-/// comportamento; uma capacidade nova exige desenvolvimento, uma entrada em <see cref="CatalogoPermissoes.Todas"/> e uma migration.
-/// </summary>
 public static class Permissoes
 {
     public const string UsuariosConsultar = "usuarios.consultar";
@@ -43,13 +38,18 @@ public static class Permissoes
     public const string AlmoxarifadoGerenciar = "almoxarifado.gerenciar";
     public const string AlmoxarifadoResponsaveisDesignar = "almoxarifado.responsaveis.designar";
 
+    public const string SecretariaConsultar = "secretaria.consultar";
+    public const string SecretariaDocumentosConsultar = "secretaria.documentos.consultar";
+    public const string SecretariaDocumentosCriar = "secretaria.documentos.criar";
+    public const string SecretariaDocumentosEditar = "secretaria.documentos.editar";
+    public const string SecretariaDocumentosExcluir = "secretaria.documentos.excluir";
+
     public const string AutorizacaoConsultar = "autorizacao.consultar";
     public const string AutorizacaoCargosGerenciar = "autorizacao.cargos.gerenciar";
     public const string AutorizacaoConcessoesGerenciar = "autorizacao.concessoes.gerenciar";
     public const string AutorizacaoRegrasAlvoGerenciar = "autorizacao.regras-alvo.gerenciar";
 }
 
-/// <summary>Uma capacidade do catálogo técnico. <see cref="Id"/> é fixo: a migration e o seed usam o mesmo valor.</summary>
 /// <param name="Escrita">Altera dados (a tela separa leitura e escrita).</param>
 /// <param name="ReservadaSistema">Administração de autorização: só o perfil de sistema protegido a recebe nesta versão.</param>
 /// <param name="ExigeRegraAlvo">Além da concessão, o par cargo solicitante → cargo alvo precisa estar em CargoRegrasAlvo.</param>
@@ -106,14 +106,16 @@ public static class CatalogoPermissoes
         P(29, Permissoes.AutorizacaoCargosGerenciar, "Autorização", "Criar, alterar, desativar e reativar cargos.", escrita: true, reservada: true),
         P(30, Permissoes.AutorizacaoConcessoesGerenciar, "Autorização", "Conceder e revogar permissões de cargos.", escrita: true, reservada: true),
         P(31, Permissoes.AutorizacaoRegrasAlvoGerenciar, "Autorização", "Alterar as regras por alvo dos cargos.", escrita: true, reservada: true),
+
+        P(32, Permissoes.SecretariaConsultar, "Secretaria", "Abrir a tela da Secretaria (não dá acesso ao conteúdo dos documentos)."),
+        P(33, Permissoes.SecretariaDocumentosConsultar, "Secretaria", "Consultar o acervo de documentos da Secretaria e o conteúdo de cada um."),
+        P(34, Permissoes.SecretariaDocumentosCriar, "Secretaria", "Criar documentos no acervo da Secretaria.", escrita: true),
+        P(35, Permissoes.SecretariaDocumentosEditar, "Secretaria", "Alterar documentos do acervo da Secretaria.", escrita: true),
+        P(36, Permissoes.SecretariaDocumentosExcluir, "Secretaria", "Excluir (logicamente) documentos do acervo da Secretaria.", escrita: true),
     ];
 
     public static readonly FrozenDictionary<string, DefinicaoPermissao> PorChave =
         Todas.ToFrozenDictionary(p => p.Chave, StringComparer.Ordinal);
 
-    /// <summary>
-    /// Capacidades que a designação vigente de responsável pelo almoxarifado concede, além do cargo. Não inclui designar responsáveis
-    /// nem nada de autorização.
-    /// </summary>
     public static readonly IReadOnlyList<string> PorDesignacaoAlmoxarifado = [Permissoes.AlmoxarifadoConsultar, Permissoes.AlmoxarifadoGerenciar];
 }
