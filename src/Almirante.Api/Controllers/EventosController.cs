@@ -7,12 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Almirante.Api.Controllers;
 
-/// <summary>
-/// Gestão de eventos (eventos.consultar/criar/editar/excluir). Cadastro e cobranças são uma operação só: criar, editar ou excluir um
-/// evento gera, sincroniza ou desativa os lançamentos pendentes dos participantes na mesma transação (idempotência, rowversion e
-/// auditoria preservadas). Registrar ou corrigir pagamentos continua em /api/Lancamentos (financeiro.pagamentos.registrar). Participantes consultam
-/// os próprios eventos em /api/Me/Eventos.
-/// </summary>
 [ApiController]
 [Route("api/Eventos")]
 [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -171,6 +165,31 @@ public sealed class EventosController(ISender mediator) : ControllerBase
         request.Id = id;
         request.MembroId = membroId;
         request.UsuarioResponsavelId = usuarioId;
+        return Ok(await mediator.Send(request, cancellationToken));
+    }
+
+    [HttpPut("{id:guid}/Situacao")]
+    [RequerPermissao(Permissoes.EventosEditar)]
+    [EndpointSummary("Registra a situação operacional do passeio (Planejado, Realizado ou Cancelado), auditada.")]
+    [EndpointDescription("Corpo: situacao (Planejado, Realizado ou Cancelado), versao do cadastro e motivo opcional (até 255). Vale para o " +
+        "passeio inteiro: todos os cadastros ativos do mesmo eventoGrupoId recebem a mesma situação, e cada mudança vai para o histórico com " +
+        "responsável, IP e motivo. Realizado só a partir da data do passeio (409 antes dela); Cancelado e Planejado a qualquer momento. Não " +
+        "mexe em participantes nem em lançamentos. 200 com o cadastro atualizado (situacaoOperacional e nova versao). 404: evento inexistente " +
+        "ou excluído. 409: versão desatualizada ou passeio em uso.")]
+    [ProducesResponseType<EventoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RegistrarSituacao(Guid id, [FromBody] RegistrarSituacaoEventoRequest request, CancellationToken cancellationToken)
+    {
+        if (!User.TentarObterUsuarioId(out var usuarioId))
+        {
+            return IdentidadeInvalida();
+        }
+
+        request.Id = id;
+        request.UsuarioResponsavelId = usuarioId;
+        request.IpResponsavel = IpDeOrigem();
         return Ok(await mediator.Send(request, cancellationToken));
     }
 

@@ -534,4 +534,96 @@ public sealed class TesourariaTests : IAsyncLifetime
         Assert.All(permitidos, p => Assert.Equal(HttpStatusCode.OK, p.Value));
         Assert.All(kpisPorRole, k => Assert.Equal((55m, 80m, 25m, 1), k.Value));
     }
+
+    private Task SaldoAberturaAsync(decimal valor, DateOnly dataReferencia) =>
+        TestHelpers.WithDbAsync(_factory, async db =>
+        {
+            var admin = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstAsync(db.Usuarios);
+            db.SaldosAberturaCaixa.Add(new SaldoAberturaCaixa
+            {
+                Id = Guid.NewGuid(), Valor = valor, DataReferencia = dataReferencia, RegistradoPorUsuarioId = admin.Id, RegistradoEmUtc = DateTime.UtcNow,
+                AtualizadoPorUsuarioId = admin.Id, AtualizadoEmUtc = DateTime.UtcNow, Versao = [0, 0, 0, 0, 0, 0, 7, 209],
+            });
+            return await db.SaveChangesAsync();
+        });
+
+    [Fact(DisplayName = "Issue #239: com saldo de abertura, o caixa parte dele e soma só os pagamentos a partir da data de referência")]
+    public async Task SaldoAbertura_SaldoEmCaixa_ParteDoSaldoESomaPagamentosDesdeAReferencia_SemMudarOsDemaisKpisAsync()
+    {
+        var referencia = MesAtual.AddMonths(-2);
+        await PagoAsync(TipoFluxoLancamento.Entrada, 1000m, referencia.AddDays(-1));
+        await PagoAsync(TipoFluxoLancamento.Entrada, 200m, referencia);
+        await PagoAsync(TipoFluxoLancamento.Saida, 50m, MesAtual);
+        var antes = await ObterAsync();
+        Assert.Equal(1150m, antes.SaldoEmCaixa);
+
+        await SaldoAberturaAsync(-300.25m, referencia);
+        var depois = await ObterAsync();
+
+        Assert.Equal(-300.25m + 200m - 50m, depois.SaldoEmCaixa);
+        Assert.Equal((antes.ReceitaMes, antes.DespesasMes, antes.MensalidadesPendentes), (depois.ReceitaMes, depois.DespesasMes, depois.MensalidadesPendentes));
+        Assert.Equal(antes.ReceitasDespesas, depois.ReceitasDespesas);
+    }
+
+    [Fact(DisplayName = "Issue #239: consulta do saldo de abertura devolve 404 sem registro e o saldo com versao depois")]
+    public async Task SaldoAbertura_Consulta_404SemRegistro_DepoisValorDataEVersaoAsync()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync("/api/Tesouraria/SaldoAbertura")).StatusCode);
+        Assert.Empty((await _client.GetFromJsonAsync<List<SaldoAberturaHistoricoDto>>("/api/Tesouraria/SaldoAbertura/Historico", Json))!);
+
+        await SaldoAberturaAsync(1234.56m, MesAtual);
+        var dto = (await _client.GetFromJsonAsync<SaldoAberturaDto>("/api/Tesouraria/SaldoAbertura", Json))!;
+
+        Assert.Equal((1234.56m, MesAtual, "AAAAAAAAB9E="), (dto.Valor, dto.DataReferencia, dto.Versao));
+        Assert.Equal(DateTimeKind.Utc, dto.Registro.EmUtc.Kind);
+        Assert.False(string.IsNullOrEmpty(dto.UltimaAlteracao.Por.Nome));
+    }
+
+    [Fact(DisplayName = "Issue #239: registro do saldo de abertura valida o corpo e a data antes de gravar")]
+    public async Task SaldoAbertura_Definicao_ValidaCorpoEDataFuturaAsync()
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PutAsJsonAsync("/api/Tesouraria/SaldoAbertura", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await _client.PutAsJsonAsync("/api/Tesouraria/SaldoAbertura", new { valor = 10.123m, dataReferencia = MesAtual })).StatusCode);
+        var futura = await _client.PutAsJsonAsync("/api/Tesouraria/SaldoAbertura", new { valor = 10m, dataReferencia = Hoje.AddDays(2) });
+        Assert.Equal(HttpStatusCode.BadRequest, futura.StatusCode);
+        Assert.Contains("dataReferencia", await futura.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData(false, null, null, null)]
+    [InlineData(false, "AAAAAAAAB9E=", null, "Saldo de abertura não registrado.")]
+    [InlineData(true, null, "corrige", "Saldo de abertura já registrado.")]
+    [InlineData(true, "AAAAAAAAB9E=", null, "justificativa")]
+    [InlineData(true, "AAAAAAAAB9E=", "Recontagem do caixa", null)]
+    public void SaldoAbertura_RegraDeRegistroECorrecao(bool existe, string? versao, string? justificativa, string? erro)
+    {
+        if (erro is null)
+        {
+            Assert.Equal(existe ? SaldoAberturaService.AcaoCorrecao : SaldoAberturaService.AcaoRegistro,
+                RegrasSaldoAbertura.Acao(existe, versao, justificativa));
+            return;
+        }
+
+        var ex = Assert.ThrowsAny<Infrastructure.ApiProblemException>(() => RegrasSaldoAbertura.Acao(existe, versao, justificativa));
+        Assert.Contains(erro, ex.Title + " " + string.Join(" ", ex.Errors?.Keys ?? []));
+    }
+
+    [Theory]
+    [InlineData("-9999999999999999.99", true)]
+    [InlineData("0", true)]
+    [InlineData("123.45", true)]
+    [InlineData("1.005", false)]
+    [InlineData("10000000000000000", false)]
+    public void SaldoAbertura_ValorAceitaNegativoEAteDuasCasas(string valor, bool valido)
+    {
+        var numero = decimal.Parse(valor, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(valido, RegrasSaldoAbertura.ValorValido(numero));
+        var erros = new Validation.Tesouraria.DefinirSaldoAberturaRequestValidator()
+            .Validate(new DefinirSaldoAberturaRequest { Valor = numero, DataReferencia = MesAtual, Versao = "x", Justificativa = new string('j', 256) })
+            .Errors.Select(e => e.PropertyName).ToList();
+        Assert.Equal(!valido, erros.Contains("Valor"));
+        Assert.Contains("Versao", erros);
+        Assert.Contains("Justificativa", erros);
+    }
 }

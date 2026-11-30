@@ -30,8 +30,13 @@ public sealed class TesourariaService(AlmiranteDbContext db, DataCivil dataCivil
                 Total(mes, TipoFluxoLancamento.Entrada), Total(mes, TipoFluxoLancamento.Saida)))
             .ToList();
 
-        var saldoEmCaixa = await PagamentosRegistrados.Ate(db.Lancamentos.AsNoTracking(), hoje)
-            .SumAsync(l => l.TipoFluxo == TipoFluxoLancamento.Entrada ? l.ValorPago!.Value : -l.ValorPago!.Value, ct);
+        // Issue #239: com saldo de abertura, o caixa parte dele e soma só os pagamentos a partir da data de referência (inclusive).
+        var abertura = await db.SaldosAberturaCaixa.AsNoTracking().Select(s => new { s.Valor, s.DataReferencia }).SingleOrDefaultAsync(ct);
+        var pagamentos = abertura is null
+            ? PagamentosRegistrados.Ate(db.Lancamentos.AsNoTracking(), hoje)
+            : PagamentosRegistrados.Entre(db.Lancamentos.AsNoTracking(), abertura.DataReferencia, hoje);
+        var saldoEmCaixa = (abertura?.Valor ?? 0m)
+            + await pagamentos.SumAsync(l => l.TipoFluxo == TipoFluxoLancamento.Entrada ? l.ValorPago!.Value : -l.ValorPago!.Value, ct);
 
         var mensalidadesPendentes = await db.Lancamentos.AsNoTracking()
             .CountAsync(l => l.Ativo && l.TipoFluxo == TipoFluxoLancamento.Entrada && l.Finalidade == LancamentoFinalidades.Mensalidade

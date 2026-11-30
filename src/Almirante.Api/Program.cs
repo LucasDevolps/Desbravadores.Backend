@@ -126,6 +126,7 @@ builder.Services.AddScoped<InventarioService>();
 builder.Services.AddScoped<DesejosAlmoxarifadoService>();
 builder.Services.AddScoped<ResponsaveisAlmoxarifadoService>();
 builder.Services.AddScoped<SecretariaDocumentosService>();
+builder.Services.AddScoped<SaldoAberturaService>();
 builder.Services.AddLoginRateLimiting(builder.Configuration);
 
 // Auditoria HTTP (issue #158, docs/auditoria-http.md): middleware -> diário em disco já sanitizado -> gravador em segundo plano -> auditoria_http.

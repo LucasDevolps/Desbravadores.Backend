@@ -25,6 +25,11 @@ public sealed class UpdateEventoHandler(EventosService service) : IRequestHandle
     public Task<EventoDto> Handle(UpdateEventoRequest request, CancellationToken ct) => service.UpdateAsync(request, ct);
 }
 
+public sealed class RegistrarSituacaoEventoHandler(EventosService service) : IRequestHandler<RegistrarSituacaoEventoRequest, EventoDto>
+{
+    public Task<EventoDto> Handle(RegistrarSituacaoEventoRequest request, CancellationToken ct) => service.RegistrarSituacaoAsync(request, ct);
+}
+
 public sealed class EstornarParticipanteHandler(EventosService service) : IRequestHandler<EstornarParticipanteRequest, EventoDto>
 {
     public Task<EventoDto> Handle(EstornarParticipanteRequest request, CancellationToken ct) => service.EstornarParticipanteAsync(request, ct);

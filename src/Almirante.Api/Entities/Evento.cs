@@ -24,6 +24,11 @@ public sealed class Evento
 
     public bool Ativo { get; set; } = true;
 
+    // Issue #238: situação operacional do passeio, igual em todos os cadastros do mesmo EventoGrupoId. Independe do financeiro.
+    public SituacaoOperacionalEvento SituacaoOperacional { get; set; } = SituacaoOperacionalEvento.Planejado;
+    public Guid? SituacaoRegistradaPorUsuarioId { get; set; }
+    public DateTime? SituacaoRegistradaEmUtc { get; set; }
+
     public byte[] Versao { get; set; } = [];
 
     public Guid CriadoPorUsuarioId { get; set; }
@@ -32,4 +37,26 @@ public sealed class Evento
     public DateTime? AtualizadoEmUtc { get; set; }
 
     public ICollection<EventoMembro> Membros { get; set; } = [];
+}
+
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<SituacaoOperacionalEvento>))]
+public enum SituacaoOperacionalEvento
+{
+    Planejado = 1,
+    Realizado = 2,
+    Cancelado = 3,
+}
+
+// Gravado só pelo trigger TR_eventos_SituacaoHistorico: cada mudança de situação de cada cadastro do passeio.
+public sealed class HistoricoSituacaoEvento
+{
+    public Guid Id { get; set; }
+    public Guid EventoId { get; set; }
+    public Guid EventoGrupoId { get; set; }
+    public SituacaoOperacionalEvento SituacaoAnterior { get; set; }
+    public SituacaoOperacionalEvento SituacaoNova { get; set; }
+    public string? Motivo { get; set; }
+    public Guid UsuarioResponsavelId { get; set; }
+    public string IpResponsavel { get; set; } = string.Empty;
+    public DateTime OcorridoEmUtc { get; set; }
 }

@@ -16,7 +16,12 @@ public sealed record DashboardResponse
     public required IReadOnlyList<DashboardEventoDto> ProximosEventos { get; init; }
     public required DashboardAtividadesPlanejadasDto AtividadesPlanejadas { get; init; }
     public required IReadOnlyList<DashboardEventoDto> AtividadesRecentes { get; init; }
+    public required DashboardTaxaConclusaoDto TaxaConclusao { get; init; }
 }
+
+// Issue #238: passeios (EventoGrupoId, cada um uma vez) com cadastro ativo e data no período do Dashboard. Taxa = realizados ÷ (realizados +
+// cancelados), de 0 a 1 com quatro casas; null sem passeio realizado nem cancelado no período. Planejados não entram.
+public sealed record DashboardTaxaConclusaoDto(decimal? Taxa, int Realizados, int Cancelados, int Planejados);
 
 // Período aplicado ao financeiro (limites inclusivos).
 public sealed record DashboardPeriodoDto(DateOnly DataInicial, DateOnly DataFinal);
@@ -41,4 +46,5 @@ public sealed record DashboardEventoDto
     public required string Titulo { get; init; }
     public required string Local { get; init; }
     public int QuantidadeParticipantes { get; init; }
+    public Entities.SituacaoOperacionalEvento Situacao { get; init; }
 }

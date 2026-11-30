@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Almirante.Api.Dtos;
+using Almirante.Api.Entities;
+using Almirante.Api.Infrastructure;
 
 namespace Almirante.Api.Services;
 
@@ -26,10 +28,8 @@ public sealed record EventoNormalizado(
 
     public decimal ValorPorMembro => TransporteValor + AlimentacaoValor + SeguroObrigatorio + ItensAdicionaisValor;
 
-    /// <summary>valorPorMembro × quantidade de membros.</summary>
     public decimal Total => ValorPorMembro * Membros.Count;
 
-    /// <summary>Só há lançamento (cobrança) por participante quando existe valor a pagar.</summary>
     public bool GeraCobranca => EventoRegras.GeraCobranca(ValorPorMembro);
 }
 
@@ -61,17 +61,14 @@ public static class EventoRegras
     public static string NormalizarLocal(string? local) =>
         string.Join(' ', (local ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    /// <summary>Título com espaços colapsados, como o local.</summary>
     public static string NormalizarTitulo(string? titulo) => NormalizarLocal(titulo);
 
-    /// <summary>Descrição com trim e quebras de linha padronizadas em \n; vazia ou só espaços vira nula.</summary>
     public static string? NormalizarDescricao(string? descricao)
     {
         var texto = (descricao ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Trim();
         return texto.Length == 0 ? null : texto;
     }
 
-    /// <summary>Evento com valor por membro zero (ex.: reunião de clube) não gera lançamento para os participantes.</summary>
     public static bool GeraCobranca(decimal valorPorMembro) => valorPorMembro > 0;
 
     public static bool ValorValido(decimal valor) => valor >= 0 && valor <= ValorMaximo && decimal.Round(valor, 2) == valor;
@@ -101,7 +98,6 @@ public static class EventoRegras
     public static bool MesmaComposicaoDeValores(IEnumerable<EventoItemNormalizado> a, IEnumerable<EventoItemNormalizado> b) =>
         a.Select(i => i.Valor).Order().SequenceEqual(b.Select(i => i.Valor).Order());
 
-    /// <summary>Texto do lançamento de cada participante: "Evento - {título} - {dd/MM/yyyy}".</summary>
     public static string DescricaoLancamento(string titulo, DateOnly data)
     {
         var texto = $"Evento - {titulo} - {data.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
@@ -154,4 +150,20 @@ public static class EventoRegras
         versao = new byte[8];
         return !string.IsNullOrWhiteSpace(texto) && Convert.TryFromBase64String(texto.Trim(), versao, out var escritos) && escritos == 8;
     }
+
+    public const string AcaoSituacao = "SituacaoPasseio";
+
+    // Issue #238: um passeio só é marcado como realizado depois de acontecer; cancelar ou voltar para planejado vale a qualquer momento.
+    public static void ConferirSituacao(SituacaoOperacionalEvento situacao, DateOnly dataEvento, DateOnly hoje)
+    {
+        if (situacao == SituacaoOperacionalEvento.Realizado && dataEvento > hoje)
+        {
+            throw ApiProblemException.Conflict("Passeio ainda não aconteceu.",
+                $"Um passeio só pode ser marcado como Realizado a partir da sua data ({dataEvento:yyyy-MM-dd}).");
+        }
+    }
+
+    // Taxa de conclusão (issue #238): realizados ÷ (realizados + cancelados), quatro casas; null quando nenhum passeio foi concluído nem cancelado.
+    public static decimal? TaxaConclusao(int realizados, int cancelados) =>
+        realizados + cancelados == 0 ? null : decimal.Round((decimal)realizados / (realizados + cancelados), 4, MidpointRounding.AwayFromZero);
 }

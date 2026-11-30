@@ -56,12 +56,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         return evento is null ? null : (await MontarDtosAsync([evento], ct))[0];
     }
 
-    /// <summary>
-    /// Eventos ativos em que <paramref name="membroId"/> é participante ativo, com a própria cobrança (o lançamento do evento não pode
-    /// ser excluído à parte; ele só sai com o participante). Evento sem valor a pagar não tem cobrança: o participante o vê com
-    /// <c>minhaCobranca</c> nula. As devoluções do membro no evento (issue #209) vêm em <c>minhasDevolucoes</c>. Sem recorte de data:
-    /// eventos passados continuam consultáveis.
-    /// </summary>
     public async Task<IReadOnlyList<EventoParticipanteDto>> ListarDoParticipanteAsync(Guid membroId, Guid? eventoId, CancellationToken ct)
     {
         var linhas = await (
@@ -165,6 +159,8 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             {
                 var grupoId = Guid.NewGuid();
                 var eventoId = grupoId;
+                // Issue #238: um cadastro novo num passeio existente herda a situação operacional do passeio.
+                (SituacaoOperacionalEvento Situacao, Guid? Por, DateTime? Em) situacaoDoPasseio = (SituacaoOperacionalEvento.Planejado, null, null);
                 if (request.EventoReferenciaId is { } referenciaId)
                 {
                     var grupoDaReferencia = await db.Eventos.AsNoTracking().Where(e => e.Id == referenciaId)
@@ -180,6 +176,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                     ValidarReferencia(referencia, conteudo);
                     grupoId = referencia.EventoGrupoId;
                     eventoId = Guid.NewGuid();
+                    situacaoDoPasseio = (referencia.SituacaoOperacional, referencia.SituacaoRegistradaPorUsuarioId, referencia.SituacaoRegistradaEmUtc);
                 }
 
                 await ExigirMembrosExistentesAsync(conteudo.Membros, ct);
@@ -198,6 +195,9 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                     Local = conteudo.Local,
                     CriadoPorUsuarioId = usuarioId,
                     CriadoEmUtc = agora,
+                    SituacaoOperacional = situacaoDoPasseio.Situacao,
+                    SituacaoRegistradaPorUsuarioId = situacaoDoPasseio.Por,
+                    SituacaoRegistradaEmUtc = situacaoDoPasseio.Em,
                 };
                 AplicarConteudo(evento, conteudo);
                 db.Eventos.Add(evento);
@@ -562,10 +562,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         }
     }
 
-    /// <summary>
-    /// Issue #209: participante que pagou só sai antes da data do evento depois do estorno concluído (devolução gerada e baixada); no dia
-    /// do evento ou depois, sai sem devolução. O lançamento Pago dele continua ativo nos dois casos.
-    /// </summary>
     private static void ExigirRemocaoDePagantesPermitida(Evento evento, IReadOnlyCollection<EventoMembro> removidos,
         IReadOnlyCollection<Lancamento> pagos, IReadOnlyCollection<Lancamento> devolucoes, DateOnly hoje)
     {
@@ -592,7 +588,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         }
     }
 
-    /// <summary>Uma devolução por pagamento cujo valor pago fica acima do novo valor por membro (descontado o que já foi devolvido).</summary>
     private static List<(Lancamento Origem, decimal Valor)> DevolucoesPorReducao(IEnumerable<Lancamento> pagos,
         IReadOnlyCollection<Lancamento> devolucoes, decimal novoValorPorMembro)
     {
@@ -610,7 +605,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         return resultado;
     }
 
-    /// <summary>"Pago" histórico sem dados de liquidação não diz quanto entrou: a devolução exige regularizar o pagamento antes.</summary>
     private static decimal ValorPagoConhecido(Lancamento pago) => pago.ValorPago ?? throw ApiProblemException.Conflict(
         "Pagamento sem dados de liquidação.",
         "Há lançamento Pago sem data e valor de pagamento registrados (\"Pago\" histórico). Registre o pagamento em " +
@@ -623,10 +617,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         db.Notificacoes.AddRange(devolucoes.Select(d => NotificacoesFabrica.DevolucaoEvento(textos, d, tituloEvento, agora)));
     }
 
-    /// <summary>
-    /// Issue #209: gera, para o membro, a devolução de tudo o que ele ainda tem retido nos pagamentos do evento (valor pago menos as
-    /// devoluções já geradas). Vale para participante ativo ou já removido que ainda tenha pagamento ativo no cadastro.
-    /// </summary>
     public async Task<EventoDto> EstornarParticipanteAsync(EstornarParticipanteRequest request, CancellationToken ct)
     {
         EventoRegras.TentarLerVersao(request.Versao, out var versao);
@@ -678,6 +668,35 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
 
         sinal.Sinalizar();
         return dto;
+    }
+
+    // Issue #238: registra a situação operacional do passeio inteiro, sob o lock do passeio e com a versão do cadastro informado. O trigger
+    // TR_eventos_SituacaoHistorico grava cada mudança com o responsável, o IP e o motivo do SESSION_CONTEXT.
+    public async Task<EventoDto> RegistrarSituacaoAsync(RegistrarSituacaoEventoRequest request, CancellationToken ct)
+    {
+        EventoRegras.TentarLerVersao(request.Versao, out var versao);
+        var id = request.Id;
+        var situacao = request.Situacao!.Value;
+        var motivo = FormacaoBanco.Opcional(request.Motivo);
+
+        return await ExecutarAsync(async sessao =>
+        {
+            var agora = clock.GetUtcNow().UtcDateTime;
+            await TravarGrupoDoEventoAsync(id, ct);
+            await TravarCadastroAsync(id, versao, request.UsuarioResponsavelId, agora, ct);
+
+            var evento = await db.Eventos.AsNoTracking().SingleAsync(e => e.Id == id, ct);
+            EventoRegras.ConferirSituacao(situacao, evento.DataEvento, dataCivil.Hoje());
+            await sessao.DefinirContextoFormacaoAsync(request.UsuarioResponsavelId, request.IpResponsavel, EventoRegras.AcaoSituacao, motivo, ct);
+            var usuario = request.UsuarioResponsavelId;
+            await db.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE dbo.eventos SET SituacaoOperacional = {(int)situacao}, SituacaoRegistradaPorUsuarioId = {usuario}, SituacaoRegistradaEmUtc = {agora}, AtualizadoEmUtc = {agora}, AtualizadoPorUsuarioId = {usuario} WHERE EventoGrupoId = {evento.EventoGrupoId} AND Ativo = 1",
+                ct);
+
+            logger.LogInformation("Passeio {EventoGrupoId} marcado como {Situacao} por {UsuarioId}.", evento.EventoGrupoId, situacao, usuario);
+            var atualizado = await db.Eventos.AsNoTracking().SingleAsync(e => e.Id == id, ct);
+            return (await MontarDtosAsync([atualizado], ct))[0];
+        }, ct);
     }
 
     public async Task DeleteAsync(DeleteEventoRequest request, CancellationToken ct)
@@ -735,10 +754,6 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         ConferirLockDoGrupo((int)codigo.Value, grupoId, logger);
     }
 
-    /// <summary>
-    /// Retorno do sp_getapplock: 0/1 concedido; -999 é erro de parâmetro (falha da aplicação, não do usuário); os demais negativos
-    /// (tempo esgotado, cancelado, deadlock) são lock não concedido e viram 409.
-    /// </summary>
     internal static void ConferirLockDoGrupo(int resultado, Guid grupoId, ILogger logger)
     {
         if (resultado >= 0)
@@ -948,6 +963,7 @@ internal static class EventoMapping
             ValorAReceber = totais.AReceber,
             TotalDevolvido = totais.Devolvido,
             Ativo = e.Ativo,
+            SituacaoOperacional = e.SituacaoOperacional,
             Versao = EventoRegras.VersaoParaTexto(e.Versao),
             Lancamentos = listaLancamentos,
             Devolucoes = listaDevolucoes,
