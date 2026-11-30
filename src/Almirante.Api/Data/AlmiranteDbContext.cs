@@ -104,6 +104,7 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         ConfigurarAlmoxarifado(modelBuilder);
         ConfigurarAutorizacao(modelBuilder);
         ConfigurarSecretaria(modelBuilder);
+        ConfigurarTesouraria(modelBuilder);
 
         modelBuilder.Entity<Usuario>(entity =>
         {
@@ -292,7 +293,10 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
                     "([TransporteEhGratis] = 0 OR [TransporteValor] = 0) AND ([AlimentacaoIndividual] = 0 OR [AlimentacaoValor] = 0) " +
                     "AND [ValorPorMembro] = [TransporteValor] + [AlimentacaoValor] + [SeguroObrigatorio] + [ItensAdicionaisValor]");
                 table.HasCheckConstraint("CK_eventos_grupo", "[EventoReferenciaId] IS NOT NULL OR [EventoGrupoId] = [Id]");
+                table.HasCheckConstraint("CK_eventos_SituacaoOperacional", "[SituacaoOperacional] IN (1, 2, 3)");
             });
+            entity.Property(e => e.SituacaoOperacional).HasConversion<int>().HasDefaultValue(SituacaoOperacionalEvento.Planejado)
+                .HasSentinel((SituacaoOperacionalEvento)0);
             entity.HasKey(e => e.Id);
             entity.HasAlternateKey(e => new { e.Id, e.EventoGrupoId }).HasName("AK_eventos_Id_EventoGrupoId");
             entity.Property(e => e.Titulo).HasColumnType("varchar(150)").HasMaxLength(150).IsUnicode(false).IsRequired();
@@ -313,6 +317,20 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
             entity.HasOne<Evento>().WithMany().HasForeignKey(e => e.EventoReferenciaId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.CriadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.AtualizadoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Usuario>().WithMany().HasForeignKey(e => e.SituacaoRegistradaPorUsuarioId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<HistoricoSituacaoEvento>(entity =>
+        {
+            entity.ToTable(TabelaHistoricoSituacaoEvento);
+            entity.HasKey(h => h.Id);
+            entity.Property(h => h.SituacaoAnterior).HasConversion<int>();
+            entity.Property(h => h.SituacaoNova).HasConversion<int>();
+            entity.Property(h => h.Motivo).HasColumnType("varchar(255)").HasMaxLength(255).IsUnicode(false);
+            entity.Property(h => h.IpResponsavel).HasColumnType("varchar(45)").HasMaxLength(45).IsUnicode(false).IsRequired();
+            entity.HasIndex(h => new { h.EventoGrupoId, h.OcorridoEmUtc });
+            entity.HasOne<Evento>().WithMany().HasForeignKey(h => h.EventoId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Usuario>().WithMany().HasForeignKey(h => h.UsuarioResponsavelId).OnDelete(DeleteBehavior.Restrict);
         });
 
         modelBuilder.Entity<EventoMembro>(entity =>

@@ -129,6 +129,20 @@ public sealed class UpdateEventoRequestValidator : EventoConteudoValidator<Updat
     }
 }
 
+public sealed class RegistrarSituacaoEventoRequestValidator : AbstractValidator<RegistrarSituacaoEventoRequest>
+{
+    public RegistrarSituacaoEventoRequestValidator()
+    {
+        RuleFor(x => x.Situacao).NotNull().WithMessage("situacao é obrigatória (Planejado, Realizado ou Cancelado).")
+            .IsInEnum().WithMessage("situacao deve ser Planejado, Realizado ou Cancelado.");
+        RuleFor(x => x.Motivo)
+            .Must(m => m is null || m.Trim().Length <= EventoRegras.MotivoMaximo).WithMessage($"motivo deve ter no máximo {EventoRegras.MotivoMaximo} caracteres.")
+            .Must(m => m is null || TextoVarchar.CabeNaPagina1252(m.Trim())).WithMessage(TextoVarchar.ForaDaPagina1252("motivo"));
+        RuleFor(x => x.Versao)
+            .Must(v => EventoRegras.TentarLerVersao(v, out _)).WithMessage("versao é obrigatória e deve ser a versão devolvida pela API.");
+    }
+}
+
 public sealed class EstornarParticipanteRequestValidator : AbstractValidator<EstornarParticipanteRequest>
 {
     public EstornarParticipanteRequestValidator()

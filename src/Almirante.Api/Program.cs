@@ -128,6 +128,7 @@ builder.Services.AddScoped<ResponsaveisAlmoxarifadoService>();
 builder.Services.AddScoped<SecretariaDocumentosService>();
 builder.Services.Configure<Almirante.Api.Services.Secretaria.OcrOptions>(builder.Configuration.GetSection(Almirante.Api.Services.Secretaria.OcrOptions.Secao));
 builder.Services.AddSingleton<Almirante.Api.Services.Secretaria.IOcr, Almirante.Api.Services.Secretaria.OcrTesseract>();
+builder.Services.AddScoped<SaldoAberturaService>();
 builder.Services.AddLoginRateLimiting(builder.Configuration);
 
 // Auditoria HTTP (issue #158, docs/auditoria-http.md): middleware -> diário em disco já sanitizado -> gravador em segundo plano -> auditoria_http.

@@ -74,12 +74,17 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         new("PUT /api/Lancamentos/{id}/Devolucao", Modulo.Financeiro, () => Json(HttpMethod.Put, $"/api/Lancamentos/{Guid.NewGuid()}/Devolucao", new { dataPagamento = "2026-10-01", valorPago = 10m })),
         new("DELETE /api/Lancamentos/{id}", Modulo.Financeiro, () => Json(HttpMethod.Delete, $"/api/Lancamentos/{Guid.NewGuid()}", new { motivo = "rbac" })),
         new("GET /api/Tesouraria/Resumo", Modulo.Financeiro, () => new(HttpMethod.Get, "/api/Tesouraria/Resumo")),
+        // Issue #239: saldo de abertura (consulta com financeiro.tesouraria.consultar; registro com financeiro.pagamentos.registrar).
+        new("GET /api/Tesouraria/SaldoAbertura", Modulo.Financeiro, () => new(HttpMethod.Get, "/api/Tesouraria/SaldoAbertura")),
+        new("PUT /api/Tesouraria/SaldoAbertura", Modulo.Financeiro, () => Json(HttpMethod.Put, "/api/Tesouraria/SaldoAbertura", new { })),
+        new("GET /api/Tesouraria/SaldoAbertura/Historico", Modulo.Financeiro, () => new(HttpMethod.Get, "/api/Tesouraria/SaldoAbertura/Historico")),
 
         new("GET /api/Eventos", Modulo.Eventos, () => new(HttpMethod.Get, "/api/Eventos")),
         new("GET /api/Eventos/{id}", Modulo.Eventos, () => new(HttpMethod.Get, $"/api/Eventos/{Guid.NewGuid()}")),
         new("POST /api/Eventos", Modulo.Eventos, () => Json(HttpMethod.Post, "/api/Eventos", EventosTestKit.Corpo(Guid.NewGuid()))),
         new("PUT /api/Eventos/{id}", Modulo.Eventos, () => Json(HttpMethod.Put, $"/api/Eventos/{Guid.NewGuid()}", EventosTestKit.Corpo(Guid.NewGuid(), versao: "AAAAAAAAB9E="))),
         new("DELETE /api/Eventos/{id}", Modulo.Eventos, () => Json(HttpMethod.Delete, $"/api/Eventos/{Guid.NewGuid()}", new { motivo = "rbac", versao = "AAAAAAAAB9E=" })),
+        new("PUT /api/Eventos/{id}/Situacao", Modulo.Eventos, () => Json(HttpMethod.Put, $"/api/Eventos/{Guid.NewGuid()}/Situacao", new { })),
         new("POST /api/Eventos/{id}/Participantes/{membroId}/Estorno", Modulo.Eventos, () => Json(HttpMethod.Post, $"/api/Eventos/{Guid.NewGuid()}/Participantes/{Guid.NewGuid()}/Estorno", new { motivo = "rbac", versao = "AAAAAAAAB9E=" })),
 
         new("GET /api/Membros", Modulo.Membros, () => new(HttpMethod.Get, "/api/Membros")),
