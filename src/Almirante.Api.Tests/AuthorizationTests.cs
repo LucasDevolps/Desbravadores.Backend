@@ -9,7 +9,7 @@ namespace Almirante.Api.Tests;
 public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixture<AlmiranteApiFactory>
 {
     public enum Modulo { Cadastros, Financeiro, Eventos, Membros, Painel, Formacao, Autoatendimento, SenhasTerceiros, ConsultaAlmoxarifado,
-        GestaoAlmoxarifado, Autorizacao }
+        GestaoAlmoxarifado, Autorizacao, Secretaria }
 
     private static readonly Modulo[] Todos = Enum.GetValues<Modulo>();
 
@@ -21,7 +21,7 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         // Issue #159: DIRA tem todos os módulos, menos a senha de terceiros e a recuperação assistida.
         ["DIRA"] = [.. Todos.Except([Modulo.SenhasTerceiros, Modulo.Autorizacao])],
         ["SEC"] = [Modulo.Cadastros, Modulo.Eventos, Modulo.Membros, Modulo.Painel, Modulo.Formacao, Modulo.Autoatendimento, Modulo.SenhasTerceiros,
-            Modulo.ConsultaAlmoxarifado, Modulo.GestaoAlmoxarifado],
+            Modulo.ConsultaAlmoxarifado, Modulo.GestaoAlmoxarifado, Modulo.Secretaria],
         ["TES"] = [Modulo.Financeiro, Modulo.Eventos, Modulo.Membros, Modulo.Painel, Modulo.Autoatendimento, Modulo.ConsultaAlmoxarifado],
         ["DS"] = [Modulo.Autoatendimento],
         ["CONS"] = [Modulo.Autoatendimento, Modulo.ConsultaAlmoxarifado],
@@ -139,6 +139,13 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
             () => Json(HttpMethod.Put, $"/api/Formacao/Classes/{Guid.NewGuid()}/ValidacoesExternas/APROVACAO_OFICIAL", new { })),
         .. EndpointsDeVinculo("Especialidades", "Entrega"),
         .. EndpointsDoAlmoxarifado(),
+
+        // Issue #228: acervo da Secretaria. Corpo vazio = 400 e id inexistente = 404 para quem passa na autorização.
+        new("GET /api/Secretaria/Documentos", Modulo.Secretaria, () => new(HttpMethod.Get, "/api/Secretaria/Documentos")),
+        new("GET /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => new(HttpMethod.Get, $"/api/Secretaria/Documentos/{Guid.NewGuid()}")),
+        new("POST /api/Secretaria/Documentos", Modulo.Secretaria, () => Json(HttpMethod.Post, "/api/Secretaria/Documentos", new { })),
+        new("PUT /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Put, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),
+        new("DELETE /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Delete, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),
     ];
 
     private static IEnumerable<Endpoint> EndpointsDoAlmoxarifado()
