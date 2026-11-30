@@ -62,18 +62,34 @@ public static class ExportadorDocumento
             principal.Document = new W.Document(new W.Body());
             var corpo = principal.Document.Body!;
             doc.PackageProperties.Title = titulo;
+            principal.AddNewPart<StyleDefinitionsPart>().Styles = new W.Styles(Enumerable.Range(1, 6).Select(n => new W.Style(
+                new W.StyleName { Val = $"heading {n}" }, new W.BasedOn { Val = "Normal" }, new W.NextParagraphStyle { Val = "Normal" },
+                new W.PrimaryStyle(), new W.StyleParagraphProperties(new W.KeepNext(), new W.OutlineLevel { Val = n - 1 }),
+                new W.StyleRunProperties(new W.Bold(), new W.FontSize { Val = Math.Max(24, 36 - (n - 1) * 4).ToString(CultureInfo.InvariantCulture) }))
+            {
+                Type = W.StyleValues.Paragraph, StyleId = $"Heading{n}",
+            }));
+            principal.AddNewPart<NumberingDefinitionsPart>().Numbering = new W.Numbering(
+                Lista(1, W.NumberFormatValues.Bullet), Lista(2, W.NumberFormatValues.Decimal),
+                new W.NumberingInstance(new W.AbstractNumId { Val = 1 }) { NumberID = 1 },
+                new W.NumberingInstance(new W.AbstractNumId { Val = 2 }) { NumberID = 2 });
             foreach (var bloco in blocos)
             {
                 switch (bloco)
                 {
                     case TituloBloco t:
-                        corpo.Append(Paragrafo(t.Trechos.Select(x => x with { Negrito = true }), tamanho: Math.Max(24, 36 - (t.Nivel - 1) * 4)));
+                        var paragrafoTitulo = Paragrafo(t.Trechos);
+                        paragrafoTitulo.PrependChild(new W.ParagraphProperties(new W.ParagraphStyleId { Val = $"Heading{Math.Clamp(t.Nivel, 1, 6)}" }));
+                        corpo.Append(paragrafoTitulo);
                         break;
                     case ParagrafoBloco p:
                         corpo.Append(Paragrafo(p.Trechos, recuo: p.Citacao ? 720 : 0, italico: p.Citacao));
                         break;
                     case ItemListaBloco i:
-                        corpo.Append(Paragrafo([new Trecho(i.Marcador + " "), .. i.Trechos], recuo: 360 * (i.Nivel + 1)));
+                        var item = Paragrafo(i.Trechos);
+                        item.PrependChild(new W.ParagraphProperties(new W.NumberingProperties(
+                            new W.NumberingLevelReference { Val = Math.Min(i.Nivel, 3) }, new W.NumberingId { Val = i.Marcador == "•" ? 1 : 2 })));
+                        corpo.Append(item);
                         break;
                     case CodigoBloco c:
                         foreach (var linha in c.Texto.Split('\n'))
@@ -95,6 +111,19 @@ public static class ExportadorDocumento
 
         return memoria.ToArray();
     }
+
+    // Lista nativa do Word (marcador ou numeração decimal), quatro níveis de recuo.
+    private static W.AbstractNum Lista(int id, W.NumberFormatValues formato) =>
+        new(Enumerable.Range(0, 4).Select(nivel => new W.Level(
+            new W.StartNumberingValue { Val = 1 }, new W.NumberingFormat { Val = formato },
+            new W.LevelText { Val = formato == W.NumberFormatValues.Bullet ? "•" : $"%{nivel + 1}." },
+            new W.PreviousParagraphProperties(new W.Indentation { Left = (360 * (nivel + 1)).ToString(CultureInfo.InvariantCulture), Hanging = "360" }))
+        {
+            LevelIndex = nivel,
+        }))
+        {
+            AbstractNumberId = id,
+        };
 
     private static W.Paragraph Paragrafo(IEnumerable<Trecho> trechos, int recuo = 0, int? tamanho = null, bool italico = false)
     {

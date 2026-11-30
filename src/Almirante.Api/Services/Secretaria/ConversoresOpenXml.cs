@@ -120,7 +120,8 @@ public static class ConversorDocx
             return new string(' ', nivel * 2) + marcador + " " + texto;
         }
 
-        return texto;
+        // Lista digitada à mão ("• item"), sem numeração do Word.
+        return texto.StartsWith('•') ? "- " + texto[1..].TrimStart() : texto;
     }
 
     private static bool Ordenada(W.Numbering? numeracao, int? numId, int nivel)

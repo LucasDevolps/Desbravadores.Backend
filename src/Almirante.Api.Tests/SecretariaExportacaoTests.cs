@@ -82,7 +82,13 @@ public sealed class SecretariaExportacaoTests(AlmiranteApiFactory factory) : ICl
         var textos = corpo.Elements<W.Paragraph>().Select(p => p.InnerText).ToList();
         Assert.Contains("Ata da reunião", textos);
         Assert.Contains("Pauta: acampamento de verão e orçamento.", textos);
-        Assert.Contains("• Item dois", textos);
+        Assert.Contains(corpo.Elements<W.Paragraph>(), p => p.InnerText == "Item dois" && p.ParagraphProperties?.NumberingProperties is not null);
+        Assert.Contains(corpo.Elements<W.Paragraph>(), p => p.InnerText == "Ata da reunião" && p.ParagraphProperties?.ParagraphStyleId?.Val == "Heading1");
+
+        var reimportado = ImportadorDocumento.Importar(arquivo.Conteudo, "ata.docx", ImportadorDocumento.ModoDocumento, null, default).Markdown;
+        Assert.Contains("# Ata da reunião\n", reimportado);
+        Assert.Contains("- Item um\n- Item dois", reimportado.Replace("\n\n- ", "\n- "));
+        Assert.Contains("| Nome | Presença |\n| --- | --- |\n| João | Sim |", reimportado);
         var tabela = Assert.Single(corpo.Elements<W.Table>());
         Assert.Equal(["Nome", "Presença", "João", "Sim"], tabela.Descendants<W.TableCell>().Select(c => c.InnerText));
         Assert.NotNull(tabela.Descendants<W.TableRow>().First().Descendants<W.Bold>().FirstOrDefault());
