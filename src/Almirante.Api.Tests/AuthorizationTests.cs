@@ -143,6 +143,8 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         // Issue #228: acervo da Secretaria. Corpo vazio = 400 e id inexistente = 404 para quem passa na autorização.
         new("GET /api/Secretaria/Documentos", Modulo.Secretaria, () => new(HttpMethod.Get, "/api/Secretaria/Documentos")),
         new("GET /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => new(HttpMethod.Get, $"/api/Secretaria/Documentos/{Guid.NewGuid()}")),
+        new("GET /api/Secretaria/Documentos/{id}/exportar", Modulo.Secretaria,
+            () => new(HttpMethod.Get, $"/api/Secretaria/Documentos/{Guid.NewGuid()}/exportar?formato=pdf")),
         new("POST /api/Secretaria/Documentos", Modulo.Secretaria, () => Json(HttpMethod.Post, "/api/Secretaria/Documentos", new { })),
         new("PUT /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Put, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),
         new("DELETE /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Delete, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),

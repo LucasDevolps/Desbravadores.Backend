@@ -13,6 +13,9 @@ public sealed record DocumentoResumoDto
     public DateTime CriadoEmUtc { get; init; }
     public DateTime AtualizadoEmUtc { get; init; }
     public required string Versao { get; init; }
+
+    // Issue #231: formatos de download para o documento (pdf e md sempre; docx se textual, xlsx se tabular).
+    public required IReadOnlyList<string> FormatosExportacao { get; init; }
 }
 
 public sealed record DocumentoDto
@@ -25,7 +28,10 @@ public sealed record DocumentoDto
     public DateTime CriadoEmUtc { get; init; }
     public DateTime AtualizadoEmUtc { get; init; }
     public required string Versao { get; init; }
+    public required IReadOnlyList<string> FormatosExportacao { get; init; }
 }
+
+public sealed record ExportarDocumentoQuery(Guid Id, string? Formato) : IRequest<Services.Secretaria.ArquivoExportado?>;
 
 public sealed record CriacaoDocumentoResultado(DocumentoDto Documento, bool Criado);
 

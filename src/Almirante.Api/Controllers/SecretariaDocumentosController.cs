@@ -42,6 +42,23 @@ public sealed class SecretariaDocumentosController(ISender mediator) : Controlle
             ? Ok(dto)
             : NotFound(new ProblemDetails { Title = "Documento não encontrado.", Status = StatusCodes.Status404NotFound });
 
+    [HttpGet("{id:guid}/exportar")]
+    [RequerPermissao(Permissoes.SecretariaDocumentosConsultar)]
+    [EndpointSummary("Baixa a última versão salva do documento em PDF, MD, DOCX ou XLSX (issue #231).")]
+    [EndpointDescription("formato (query): pdf e md para qualquer documento; docx para documentos com texto; xlsx para documentos formados só por " +
+        "tabelas (com títulos de seção opcionais), uma aba por tabela na ordem em que aparecem, com cada valor numa célula de texto. Os " +
+        "formatos permitidos vêm em formatosExportacao na listagem e no detalhe. Resposta: o arquivo, com o MIME do formato e " +
+        "Content-Disposition attachment no nome do título salvo. 400 (ProblemDetails, sem arquivo) para formato desconhecido (formatosValidos) " +
+        "ou incompatível com o documento (formatosExportacao); 404 para documento inexistente ou excluído.")]
+    [ProducesResponseType<FileContentResult>(StatusCodes.Status200OK, "application/pdf", "text/markdown",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Exportar(Guid id, [FromQuery] string? formato, CancellationToken cancellationToken) =>
+        await mediator.Send(new ExportarDocumentoQuery(id, formato), cancellationToken) is { } arquivo
+            ? File(arquivo.Conteudo, arquivo.ContentType, arquivo.Nome)
+            : NotFound(new ProblemDetails { Title = "Documento não encontrado.", Status = StatusCodes.Status404NotFound });
+
     [HttpPost]
     [RequerPermissao(Permissoes.SecretariaDocumentosCriar)]
     [EndpointSummary("Cria um documento no acervo (autor = usuário autenticado), uma única vez por Idempotency-Key.")]

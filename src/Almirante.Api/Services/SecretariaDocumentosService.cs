@@ -32,12 +32,53 @@ public sealed class SecretariaDocumentosService(AlmiranteDbContext db, TimeProvi
             .Select(d => new DocumentoSecretaria
             {
                 Id = d.Id, Titulo = d.Titulo, Tipo = d.Tipo, CriadoPorUsuarioId = d.CriadoPorUsuarioId, CriadoEmUtc = d.CriadoEmUtc,
-                AtualizadoEmUtc = d.AtualizadoEmUtc, Versao = d.Versao,
+                AtualizadoEmUtc = d.AtualizadoEmUtc, Versao = d.Versao, EstruturaConteudo = d.EstruturaConteudo,
             })
             .ToListAsync(ct);
         var pessoas = await AlmoxarifadoBanco.PessoasAsync(db, pagina.Select(d => (Guid?)d.CriadoPorUsuarioId), ct);
-        var itens = pagina.Select(d => RegrasSecretaria.Resumo(d, AlmoxarifadoBanco.Pessoa(pessoas, d.CriadoPorUsuarioId))).ToList();
+
+        // Documentos gravados antes da #231 não têm a estrutura: só para eles o conteúdo é lido e avaliado.
+        var semEstrutura = pagina.Where(d => d.EstruturaConteudo is null).Select(d => d.Id).ToList();
+        var calculadas = semEstrutura.Count == 0
+            ? []
+            : (await db.DocumentosSecretaria.AsNoTracking().Where(d => semEstrutura.Contains(d.Id)).Select(d => new { d.Id, d.Conteudo }).ToListAsync(ct))
+                .ToDictionary(d => d.Id, d => Secretaria.DocumentoMarkdown.Estrutura(d.Conteudo));
+        var itens = pagina.Select(d => RegrasSecretaria.Resumo(d, AlmoxarifadoBanco.Pessoa(pessoas, d.CriadoPorUsuarioId),
+            d.EstruturaConteudo is { } e ? (Secretaria.EstruturaDocumento)e : calculadas[d.Id])).ToList();
         return FormacaoMapping.Pagina(itens, total, f.Page, f.PageSize);
+    }
+
+    // Issue #231: baixa a última versão salva no formato pedido. null = documento inexistente ou excluído (404).
+    public async Task<Secretaria.ArquivoExportado?> ExportarAsync(Guid id, string? formato, CancellationToken ct)
+    {
+        var pedido = Secretaria.ExportadorDocumento.Normalizar(formato);
+        if (pedido is null)
+        {
+            throw new ApiProblemException(StatusCodes.Status400BadRequest, "Formato de exportação desconhecido.",
+                "Use pdf, md, docx ou xlsx, conforme os formatosExportacao do documento.",
+                new Dictionary<string, string[]> { ["formato"] = ["formato deve ser pdf, md, docx ou xlsx."] },
+                new Dictionary<string, object?> { ["formatosValidos"] = Secretaria.ExportadorDocumento.Todos });
+        }
+
+        var documento = await db.DocumentosSecretaria.AsNoTracking().SingleOrDefaultAsync(d => d.Id == id && !d.Excluido, ct);
+        if (documento is null)
+        {
+            return null;
+        }
+
+        var permitidos = Secretaria.ExportadorDocumento.Formatos(RegrasSecretaria.Estrutura(documento));
+        if (!permitidos.Contains(pedido))
+        {
+            throw new ApiProblemException(StatusCodes.Status400BadRequest, "Formato incompatível com o documento.",
+                pedido == Secretaria.ExportadorDocumento.Xlsx
+                    ? "XLSX só para documentos formados por tabelas; este documento tem texto."
+                    : "DOCX só para documentos com texto; este documento é formado por tabelas.",
+                new Dictionary<string, string[]> { ["formato"] = [$"formato deve ser um destes: {string.Join(", ", permitidos)}."] },
+                new Dictionary<string, object?> { ["formatosExportacao"] = permitidos });
+        }
+
+        logger.LogInformation("Documento {DocumentoId} exportado em {Formato}.", id, pedido);
+        return Secretaria.ExportadorDocumento.Exportar(documento.Titulo, documento.Conteudo, pedido);
     }
 
     public async Task<DocumentoDto?> ObterAsync(Guid id, CancellationToken ct)
@@ -74,6 +115,7 @@ public sealed class SecretariaDocumentosService(AlmiranteDbContext db, TimeProvi
                 db.DocumentosSecretaria.Add(new DocumentoSecretaria
                 {
                     Id = id, Titulo = titulo, Tipo = tipo, Conteudo = conteudo, CriadoPorUsuarioId = r.UsuarioId, CriadoEmUtc = agora,
+                    EstruturaConteudo = (int)Secretaria.DocumentoMarkdown.Estrutura(conteudo),
                     AtualizadoPorUsuarioId = r.UsuarioId, AtualizadoEmUtc = agora, IdempotencyKey = chave, RequestHash = hash,
                 });
                 await db.SaveChangesAsync(ct);
@@ -105,6 +147,7 @@ public sealed class SecretariaDocumentosService(AlmiranteDbContext db, TimeProvi
             documento.Titulo = titulo;
             documento.Tipo = tipo;
             documento.Conteudo = conteudo;
+            documento.EstruturaConteudo = (int)Secretaria.DocumentoMarkdown.Estrutura(conteudo);
             Tocar(documento, r.UsuarioId, agora);
             await db.SaveChangesAsync(ct);
         }, ct);

@@ -15,6 +15,13 @@ public sealed class ObterDocumentoHandler(SecretariaDocumentosService service) :
     public Task<DocumentoDto?> Handle(ObterDocumentoQuery request, CancellationToken ct) => service.ObterAsync(request.Id, ct);
 }
 
+public sealed class ExportarDocumentoHandler(SecretariaDocumentosService service)
+    : IRequestHandler<ExportarDocumentoQuery, Services.Secretaria.ArquivoExportado?>
+{
+    public Task<Services.Secretaria.ArquivoExportado?> Handle(ExportarDocumentoQuery request, CancellationToken ct) =>
+        service.ExportarAsync(request.Id, request.Formato, ct);
+}
+
 public sealed class CriarDocumentoHandler(SecretariaDocumentosService service) : IRequestHandler<CriarDocumentoRequest, CriacaoDocumentoResultado>
 {
     public Task<CriacaoDocumentoResultado> Handle(CriarDocumentoRequest request, CancellationToken ct) => service.CriarAsync(request, ct);

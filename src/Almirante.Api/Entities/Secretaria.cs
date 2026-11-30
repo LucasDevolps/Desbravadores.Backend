@@ -11,6 +11,10 @@ public sealed class DocumentoSecretaria
     // Markdown salvo: a fonte usada para reabrir, editar e exportar o documento.
     public string Conteudo { get; set; } = string.Empty;
 
+    // Issue #231: estrutura do Markdown salvo (1 textual, 2 tabular), recalculada a cada gravação; decide DOCX ou XLSX. Null nos documentos
+    // gravados antes da #231, calculada na leitura.
+    public int? EstruturaConteudo { get; set; }
+
     public Guid CriadoPorUsuarioId { get; set; }
     public DateTime CriadoEmUtc { get; set; }
     public Guid AtualizadoPorUsuarioId { get; set; }

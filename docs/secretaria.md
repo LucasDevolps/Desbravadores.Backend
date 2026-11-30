@@ -46,6 +46,30 @@ documento mudou depois da consulta, a resposta é 409 (rowversion, como em event
 `DELETE` recebe `justificativa` (1–255) e `versao` no corpo. A exclusão é lógica: o registro e o histórico continuam no banco, mas a
 listagem e o detalhe deixam de oferecer o documento.
 
+### Exportação (issue #231)
+
+`GET /api/Secretaria/Documentos/{id}/exportar?formato=pdf|md|docx|xlsx` (`secretaria.documentos.consultar`) baixa a última versão salva,
+com o MIME do formato e `Content-Disposition: attachment` no nome do título salvo, sem os caracteres que os sistemas de arquivos recusam.
+
+| Estrutura do Markdown salvo | Formatos (`formatosExportacao`) |
+| --- | --- |
+| Textual: há parágrafos, listas, citações ou código, mesmo com tabelas no meio (uma ata com uma tabela) | `pdf`, `md`, `docx` |
+| Tabular: só tabelas, com títulos de seção opcionais (lista de presença, planilha de custos) | `pdf`, `md`, `xlsx` |
+
+- A estrutura é calculada com o Markdig e gravada em `EstruturaConteudo` a cada criação e edição. Nos documentos gravados antes da
+  #231, ela é calculada na leitura.
+- `formatosExportacao` vem na listagem e no detalhe, para o editor e a grade oferecerem as mesmas opções.
+- **MD:** o Markdown salvo, em UTF-8.
+- **DOCX:** títulos, parágrafos (com negrito, itálico e código), listas, citações e tabelas nativas editáveis, com o cabeçalho em
+  negrito.
+- **XLSX:** uma aba por tabela, na ordem do documento, com o nome do título de seção anterior. Cada valor fica numa célula de texto
+  (nada vira fórmula, nem `=SOMA(...)`), e as células vazias mantêm a posição.
+- **PDF:** gerado sem dependências, com as fontes-padrão Courier e Courier-Bold na code page 1252 (a mesma do banco, então os
+  acentos saem certos). Tem quebra de linha e de página, e as tabelas ficam alinhadas em colunas.
+- **Erros:** formato desconhecido ou ausente dá 400 com `formatosValidos`; formato incompatível dá 400 com `formatosExportacao`; e
+  documento excluído ou inexistente dá 404. Em nenhum desses casos sai arquivo.
+- Imagens do Markdown aparecem como `[imagem: texto alternativo]`. Nada é buscado fora da API.
+
 ## Permissões
 
 As cinco permissões ficam no módulo "Secretaria" do catálogo. Na matriz inicial, só ADM, DIR, DIRA e SEC as recebem. No banco existente,
