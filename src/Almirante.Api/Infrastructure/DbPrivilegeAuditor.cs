@@ -12,11 +12,12 @@ public static class DbPrivilegeAuditor
     public const string UsuariosAuditTable = "_usuarios_hist";
     public const string FormacaoAuditTable = "formacao_historico";
     public const string AlmoxarifadoAuditTable = "almoxarifado_historico";
+    public const string SecretariaAuditTable = Data.AlmiranteDbContext.TabelaHistoricoSecretaria;
     public const string SaldoAberturaAuditTable = Data.AlmiranteDbContext.TabelaHistoricoSaldoAbertura;
     public const string SituacaoEventosAuditTable = Data.AlmiranteDbContext.TabelaHistoricoSituacaoEvento;
     public static readonly string[] AuditTables =
-        [AuditTable, EventosAuditTable, UsuariosAuditTable, FormacaoAuditTable, AlmoxarifadoAuditTable, SaldoAberturaAuditTable,
-         SituacaoEventosAuditTable];
+        [AuditTable, EventosAuditTable, UsuariosAuditTable, FormacaoAuditTable, AlmoxarifadoAuditTable, SecretariaAuditTable,
+         SaldoAberturaAuditTable, SituacaoEventosAuditTable];
 
     public static readonly string[] InsertOnlyTables = [Data.AlmiranteDbContext.TabelaAuditoriaHttp, Data.AlmiranteDbContext.TabelaAutorizacaoHistorico];
     public const string SessionsTable = "AuthSessions";

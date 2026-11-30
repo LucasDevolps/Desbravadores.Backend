@@ -103,6 +103,7 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         ConfigurarAuditoriaHttp(modelBuilder);
         ConfigurarAlmoxarifado(modelBuilder);
         ConfigurarAutorizacao(modelBuilder);
+        ConfigurarSecretaria(modelBuilder);
         ConfigurarTesouraria(modelBuilder);
 
         modelBuilder.Entity<Usuario>(entity =>

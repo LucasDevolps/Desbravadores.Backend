@@ -74,7 +74,8 @@ public class DbCredentialManagerUnitTests
         Assert.Contains("GRANT DELETE ON OBJECT::dbo.AuthSessions TO [almirante_app_role]", sql);
         Assert.Contains("GRANT SELECT, INSERT ON OBJECT::dbo.auditoria_http TO [almirante_app_role]", sql);
         Assert.Contains("DENY UPDATE, DELETE ON OBJECT::dbo.auditoria_http TO [almirante_app_role]", sql);
-        Assert.Contains("NOT IN (N'lancamentos_deletados', N'historico_eventos', N'_usuarios_hist', N'formacao_historico', N'almoxarifado_historico', N'tesouraria_saldo_abertura_historico', N'eventos_situacao_historico', N'auditoria_http', N'Autorizacao_historico', N'__EFMigrationsHistory')", sql);
+        Assert.Contains("NOT IN (N'lancamentos_deletados', N'historico_eventos', N'_usuarios_hist', N'formacao_historico', N'almoxarifado_historico', N'secretaria_documentos_historico', N'tesouraria_saldo_abertura_historico', N'eventos_situacao_historico', N'auditoria_http', N'Autorizacao_historico', N'__EFMigrationsHistory')", sql);
+        Assert.Contains("DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.secretaria_documentos_historico TO [almirante_app_role]", sql);
         Assert.Contains("DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.tesouraria_saldo_abertura_historico TO [almirante_app_role]", sql);
         Assert.Contains("DENY INSERT, UPDATE, DELETE ON OBJECT::dbo.eventos_situacao_historico TO [almirante_app_role]", sql);
         Assert.Contains("GRANT SELECT, INSERT ON OBJECT::dbo.Autorizacao_historico TO [almirante_app_role]", sql);

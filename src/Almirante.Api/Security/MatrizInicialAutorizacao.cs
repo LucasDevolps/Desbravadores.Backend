@@ -1,14 +1,7 @@
 namespace Almirante.Api.Security;
 
-/// <summary>
-/// Concessões e regras por alvo do bootstrap (issue #182), equivalentes ao comportamento estático anterior (Roles/Policies e PermissoesSenha,
-/// issues #127, #159, #125 e #126). Usada só para semear os 17 cargos conhecidos: no banco novo pelo DbSeeder (ao criar os cargos) e no banco
-/// existente pela migration AddRbacDinamico. Cargos customizados não recebem nada por aproximação. Depois do bootstrap, a fonte de verdade é o
-/// banco: reiniciar a API não restaura concessões revogadas.
-/// </summary>
 public static class MatrizInicialAutorizacao
 {
-    /// <summary>Os 17 cargos semeados pelo DbSeeder.</summary>
     public static readonly string[] CargosConhecidos =
         [Roles.Admin, Roles.Diretor, Roles.DiretorAssociado, Roles.Secretario, Roles.Tesoureiro, "CAP", "CONS", "CONSA", "INST", "CPT", "SECU",
          "TESU", Roles.Almoxarife, "PAD", "COREC", "CAPU", Roles.Desbravador];
@@ -35,20 +28,25 @@ public static class MatrizInicialAutorizacao
     private static readonly string[] AlmoxarifadoGestao =
         [Permissoes.AlmoxarifadoConsultar, Permissoes.AlmoxarifadoGerenciar];
 
+    // Issue #228: tela e acervo da Secretaria. Semeadas no banco existente pela migration AddSecretariaDocumentos, e não pela AddRbacDinamico.
+    private static readonly string[] Secretaria =
+        [Permissoes.SecretariaConsultar, Permissoes.SecretariaDocumentosConsultar, Permissoes.SecretariaDocumentosCriar,
+         Permissoes.SecretariaDocumentosEditar, Permissoes.SecretariaDocumentosExcluir];
+
     private static readonly string[] Autorizacao =
         [Permissoes.AutorizacaoConsultar, Permissoes.AutorizacaoCargosGerenciar, Permissoes.AutorizacaoConcessoesGerenciar,
          Permissoes.AutorizacaoRegrasAlvoGerenciar];
 
-    /// <summary>Permissões iniciais por role. Cargos conhecidos ausentes daqui (só DS) não recebem nenhuma.</summary>
     public static readonly IReadOnlyDictionary<string, string[]> Concessoes = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         [Roles.Admin] = [.. Cadastro, .. Senhas, .. Financeiro, .. Gestao, .. Formacao, .. AlmoxarifadoGestao,
-            Permissoes.AlmoxarifadoResponsaveisDesignar, .. Autorizacao],
+            Permissoes.AlmoxarifadoResponsaveisDesignar, .. Autorizacao, .. Secretaria],
         [Roles.Diretor] = [.. Cadastro, .. Senhas, .. Financeiro, .. Gestao, .. Formacao, .. AlmoxarifadoGestao,
-            Permissoes.AlmoxarifadoResponsaveisDesignar],
+            Permissoes.AlmoxarifadoResponsaveisDesignar, .. Secretaria],
         [Roles.DiretorAssociado] = [.. Cadastro, .. Financeiro, .. Gestao, .. Formacao, .. AlmoxarifadoGestao,
-            Permissoes.AlmoxarifadoResponsaveisDesignar],
-        [Roles.Secretario] = [.. Cadastro, .. Senhas, .. Gestao, .. Formacao, .. AlmoxarifadoGestao, Permissoes.AlmoxarifadoResponsaveisDesignar],
+            Permissoes.AlmoxarifadoResponsaveisDesignar, .. Secretaria],
+        [Roles.Secretario] = [.. Cadastro, .. Senhas, .. Gestao, .. Formacao, .. AlmoxarifadoGestao, Permissoes.AlmoxarifadoResponsaveisDesignar,
+            .. Secretaria],
         [Roles.Tesoureiro] = [.. Financeiro, .. Gestao, Permissoes.AlmoxarifadoConsultar],
         [Roles.Almoxarife] = [.. AlmoxarifadoGestao],
         ["CAP"] = [Permissoes.AlmoxarifadoConsultar],
@@ -63,18 +61,15 @@ public static class MatrizInicialAutorizacao
         ["CAPU"] = [Permissoes.AlmoxarifadoConsultar],
     };
 
-    /// <summary>Operações de cadastro sobre outro usuário que seguem a antiga hierarquia de <c>Roles.PodeGerenciar</c>.</summary>
     private static readonly string[] OperacoesDeCadastro =
         [Permissoes.UsuariosCriar, Permissoes.UsuariosEditar, Permissoes.UsuariosExcluir, Permissoes.UsuariosFotoAlterar];
 
     private static readonly string[] CargosDeGestao = [Roles.Diretor, Roles.DiretorAssociado, Roles.Secretario, Roles.Tesoureiro];
 
-    /// <summary>A antiga hierarquia: ADM só por ADM; DIR, DIRA, SEC e TES só pela diretoria; os demais cargos conhecidos por quem cadastra.</summary>
     private static bool GerenciavaAntes(string solicitante, string alvo) =>
         alvo == Roles.Admin ? solicitante == Roles.Admin
         : !CargosDeGestao.Contains(alvo) || Diretoria.Contains(solicitante);
 
-    /// <summary>Matriz de senha da issue #159: ADM e DIR → SEC, TES, DS; SEC → DS; nenhum outro par.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> AlvosDeSenha = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
         [Roles.Admin] = [Roles.Secretario, Roles.Tesoureiro, Roles.Desbravador],
@@ -82,7 +77,6 @@ public static class MatrizInicialAutorizacao
         [Roles.Secretario] = [Roles.Desbravador],
     };
 
-    /// <summary>Regras por alvo iniciais (role solicitante, chave da permissão, role alvo), só entre cargos conhecidos.</summary>
     public static IReadOnlyList<(string Solicitante, string Permissao, string Alvo)> RegrasAlvo { get; } = MontarRegras();
 
     private static List<(string, string, string)> MontarRegras()
@@ -107,6 +101,5 @@ public static class MatrizInicialAutorizacao
         return regras;
     }
 
-    /// <summary>Roles com <see cref="Entities.Cargo.SistemaProtegido"/> no bootstrap: só o Administrador.</summary>
     public static readonly string[] Protegidos = [Roles.Admin];
 }

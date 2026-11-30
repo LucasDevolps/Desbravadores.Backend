@@ -125,6 +125,7 @@ builder.Services.AddScoped<PatrimonioService>();
 builder.Services.AddScoped<InventarioService>();
 builder.Services.AddScoped<DesejosAlmoxarifadoService>();
 builder.Services.AddScoped<ResponsaveisAlmoxarifadoService>();
+builder.Services.AddScoped<SecretariaDocumentosService>();
 builder.Services.AddScoped<SaldoAberturaService>();
 builder.Services.AddLoginRateLimiting(builder.Configuration);
 

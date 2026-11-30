@@ -915,6 +915,96 @@ namespace Almirante.Api.Data.Migrations
                     b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
                 });
 
+            modelBuilder.Entity("Almirante.Api.Entities.DocumentoSecretaria", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AtualizadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("AtualizadoPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Conteudo")
+                        .IsRequired()
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(max)");
+
+                    b.Property<DateTime>("CriadoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CriadoPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Excluido")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("ExcluidoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ExcluidoPorUsuarioId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(36)");
+
+                    b.Property<string>("MotivoExclusao")
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<byte[]>("Versao")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AtualizadoPorUsuarioId");
+
+                    b.HasIndex("ExcluidoPorUsuarioId");
+
+                    b.HasIndex("CriadoPorUsuarioId", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_secretaria_documentos_idempotencia");
+
+                    b.HasIndex("Excluido", "AtualizadoEmUtc", "Id")
+                        .HasDatabaseName("IX_secretaria_documentos_ordem_padrao");
+
+                    b.ToTable("secretaria_documentos", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_secretaria_documentos_Datas", "[AtualizadoEmUtc] >= [CriadoEmUtc]");
+
+                            t.HasCheckConstraint("CK_secretaria_documentos_Exclusao", "([Excluido] = 1 AND [MotivoExclusao] IS NOT NULL AND [ExcluidoPorUsuarioId] IS NOT NULL AND [ExcluidoEmUtc] IS NOT NULL) OR ([Excluido] = 0 AND [MotivoExclusao] IS NULL AND [ExcluidoPorUsuarioId] IS NULL AND [ExcluidoEmUtc] IS NULL)");
+                        });
+
+                    b.HasAnnotation("SqlServer:UseSqlOutputClause", false);
+                });
+
             modelBuilder.Entity("Almirante.Api.Entities.EmprestimoBem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1548,6 +1638,64 @@ namespace Almirante.Api.Data.Migrations
 
                             t.HasCheckConstraint("CK_almoxarifado_historico_EstadoNovoJson", "ISJSON([EstadoNovoJson]) = 1");
                         });
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoDocumentoSecretaria", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Acao")
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<Guid>("DocumentoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Excluido")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("IpResponsavel")
+                        .IsRequired()
+                        .HasMaxLength(45)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(45)");
+
+                    b.Property<string>("Motivo")
+                        .HasMaxLength(255)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(255)");
+
+                    b.Property<DateTime>("OcorridoEmUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TamanhoConteudo")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<Guid>("UsuarioResponsavelId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UsuarioResponsavelId");
+
+                    b.HasIndex("DocumentoId", "OcorridoEmUtc");
+
+                    b.ToTable("secretaria_documentos_historico", (string)null);
                 });
 
             modelBuilder.Entity("Almirante.Api.Entities.HistoricoEvento", b =>
@@ -3047,6 +3195,61 @@ namespace Almirante.Api.Data.Migrations
                             ExigeRegraAlvo = false,
                             Modulo = "Autorização",
                             ReservadaSistema = true
+                        },
+                        new
+                        {
+                            Id = new Guid("18200000-0000-4000-8000-000000000032"),
+                            Ativo = true,
+                            Chave = "secretaria.consultar",
+                            Descricao = "Abrir a tela da Secretaria (não dá acesso ao conteúdo dos documentos).",
+                            Escrita = false,
+                            ExigeRegraAlvo = false,
+                            Modulo = "Secretaria",
+                            ReservadaSistema = false
+                        },
+                        new
+                        {
+                            Id = new Guid("18200000-0000-4000-8000-000000000033"),
+                            Ativo = true,
+                            Chave = "secretaria.documentos.consultar",
+                            Descricao = "Consultar o acervo de documentos da Secretaria e o conteúdo de cada um.",
+                            Escrita = false,
+                            ExigeRegraAlvo = false,
+                            Modulo = "Secretaria",
+                            ReservadaSistema = false
+                        },
+                        new
+                        {
+                            Id = new Guid("18200000-0000-4000-8000-000000000034"),
+                            Ativo = true,
+                            Chave = "secretaria.documentos.criar",
+                            Descricao = "Criar documentos no acervo da Secretaria.",
+                            Escrita = true,
+                            ExigeRegraAlvo = false,
+                            Modulo = "Secretaria",
+                            ReservadaSistema = false
+                        },
+                        new
+                        {
+                            Id = new Guid("18200000-0000-4000-8000-000000000035"),
+                            Ativo = true,
+                            Chave = "secretaria.documentos.editar",
+                            Descricao = "Alterar documentos do acervo da Secretaria.",
+                            Escrita = true,
+                            ExigeRegraAlvo = false,
+                            Modulo = "Secretaria",
+                            ReservadaSistema = false
+                        },
+                        new
+                        {
+                            Id = new Guid("18200000-0000-4000-8000-000000000036"),
+                            Ativo = true,
+                            Chave = "secretaria.documentos.excluir",
+                            Descricao = "Excluir (logicamente) documentos do acervo da Secretaria.",
+                            Escrita = true,
+                            ExigeRegraAlvo = false,
+                            Modulo = "Secretaria",
+                            ReservadaSistema = false
                         });
                 });
 
@@ -4251,6 +4454,26 @@ namespace Almirante.Api.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Almirante.Api.Entities.DocumentoSecretaria", b =>
+                {
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("AtualizadoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("CriadoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("ExcluidoPorUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Almirante.Api.Entities.EmprestimoBem", b =>
                 {
                     b.HasOne("Almirante.Api.Entities.BemPatrimonial", null)
@@ -4432,6 +4655,21 @@ namespace Almirante.Api.Data.Migrations
 
             modelBuilder.Entity("Almirante.Api.Entities.HistoricoAlmoxarifado", b =>
                 {
+                    b.HasOne("Almirante.Api.Entities.Usuario", null)
+                        .WithMany()
+                        .HasForeignKey("UsuarioResponsavelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Almirante.Api.Entities.HistoricoDocumentoSecretaria", b =>
+                {
+                    b.HasOne("Almirante.Api.Entities.DocumentoSecretaria", null)
+                        .WithMany()
+                        .HasForeignKey("DocumentoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
                     b.HasOne("Almirante.Api.Entities.Usuario", null)
                         .WithMany()
                         .HasForeignKey("UsuarioResponsavelId")

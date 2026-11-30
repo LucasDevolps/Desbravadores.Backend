@@ -29,7 +29,7 @@ Documentação complementar já existente:
 - [`docs/test-coverage.md`](../test-coverage.md): cobertura (unitária e combinada) e quality gates;
 - [`docs/rastreabilidade.md`](../rastreabilidade.md): cada endpoint e regra ligado a código, documentação e testes;
 - guias por módulo: [`senhas.md`](../senhas.md), [`notificacoes.md`](../notificacoes.md), [`formacao.md`](../formacao.md),
-  [`almoxarifado.md`](../almoxarifado.md) e [`auditoria-http.md`](../auditoria-http.md);
+  [`almoxarifado.md`](../almoxarifado.md), [`secretaria.md`](../secretaria.md) e [`auditoria-http.md`](../auditoria-http.md);
 - [`docs/supply-chain-security.md`](../supply-chain-security.md): Dependabot, CodeQL, Trivy e SBOM.
 
 ## Arquitetura em resumo
