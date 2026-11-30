@@ -15,6 +15,29 @@ public sealed class ObterDocumentoHandler(SecretariaDocumentosService service) :
     public Task<DocumentoDto?> Handle(ObterDocumentoQuery request, CancellationToken ct) => service.ObterAsync(request.Id, ct);
 }
 
+public sealed class ImportarDocumentoHandler(Services.Secretaria.IOcr ocr, Microsoft.Extensions.Options.IOptions<Services.Secretaria.OcrOptions> opcoes)
+    : IRequestHandler<ImportarDocumentoRequest, Services.Secretaria.ResultadoImportacao>
+{
+    // Conversão síncrona com tempo limite: ao estourar, o cancelamento interrompe a leitura e o OCR (o processo do Tesseract é encerrado).
+    public Task<Services.Secretaria.ResultadoImportacao> Handle(ImportarDocumentoRequest request, CancellationToken ct) =>
+        Task.Run(() =>
+        {
+            using var limite = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limite.CancelAfter(TimeSpan.FromSeconds(Services.Secretaria.ImportadorDocumento.TempoLimiteSegundos));
+            try
+            {
+                return Services.Secretaria.ImportadorDocumento.Importar(request.Conteudo, request.NomeArquivo, request.Modo,
+                    (pdf, avisos) => Services.Secretaria.ConversorPdf.Converter(pdf, avisos, ocr, opcoes.Value.ConfiancaMinima, limite.Token), limite.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new Infrastructure.ApiProblemException(StatusCodes.Status422UnprocessableEntity, "Conversão demorou demais.",
+                    "O arquivo levou mais que o tempo limite para ser convertido; divida-o em partes menores.",
+                    extensions: new Dictionary<string, object?> { ["motivo"] = "tempo" });
+            }
+        }, ct);
+}
+
 public sealed class ExportarDocumentoHandler(SecretariaDocumentosService service)
     : IRequestHandler<ExportarDocumentoQuery, Services.Secretaria.ArquivoExportado?>
 {

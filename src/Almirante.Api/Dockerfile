@@ -32,7 +32,7 @@ RUN versao="$(ls /usr/share/dotnet/shared/Microsoft.AspNetCore.App | sort -V | t
 # rebuild cadence. --no-install-recommends keeps it from pulling packages the base image does not have.
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
-    && apt-get install -y --no-install-recommends curl \
+    && apt-get install -y --no-install-recommends curl tesseract-ocr tesseract-ocr-por \
     && rm -rf /var/lib/apt/lists/*
 
 # Diretório das chaves do Data Protection (DataProtection__KeysPath no compose.yaml). Precisa pertencer

@@ -146,6 +146,8 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         new("GET /api/Secretaria/Documentos/{id}/exportar", Modulo.Secretaria,
             () => new(HttpMethod.Get, $"/api/Secretaria/Documentos/{Guid.NewGuid()}/exportar?formato=pdf")),
         new("POST /api/Secretaria/Documentos", Modulo.Secretaria, () => Json(HttpMethod.Post, "/api/Secretaria/Documentos", new { })),
+        new("POST /api/Secretaria/Documentos/Importacao", Modulo.Secretaria,
+            () => new(HttpMethod.Post, "/api/Secretaria/Documentos/Importacao") { Content = new MultipartFormDataContent { { new StringContent("documento"), "modo" } } }),
         new("PUT /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Put, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),
         new("DELETE /api/Secretaria/Documentos/{id}", Modulo.Secretaria, () => Json(HttpMethod.Delete, $"/api/Secretaria/Documentos/{Guid.NewGuid()}", new { })),
     ];

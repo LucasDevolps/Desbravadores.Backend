@@ -31,6 +31,9 @@ public sealed record DocumentoDto
     public required IReadOnlyList<string> FormatosExportacao { get; init; }
 }
 
+// Issues #229/#230: arquivo já lido do multipart (nunca gravado em disco) e o modo pedido.
+public sealed record ImportarDocumentoRequest(byte[] Conteudo, string? NomeArquivo, string Modo) : IRequest<Services.Secretaria.ResultadoImportacao>;
+
 public sealed record ExportarDocumentoQuery(Guid Id, string? Formato) : IRequest<Services.Secretaria.ArquivoExportado?>;
 
 public sealed record CriacaoDocumentoResultado(DocumentoDto Documento, bool Criado);
