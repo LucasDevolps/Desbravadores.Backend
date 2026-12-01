@@ -4,11 +4,6 @@ using MediatR;
 
 namespace Almirante.Api.Dtos;
 
-/// <summary>
-/// PUT /api/Me: somente os dados pessoais do próprio usuário, com as mesmas regras e a mesma semântica de omissão do
-/// PUT /api/Usuarios/{id}. Qualquer outra propriedade no corpo (nome, email, cargoId, senha, ativo, id...) é recusada com 400;
-/// usuarioId e ipResponsavel nunca são lidos do corpo (vêm do token e da conexão).
-/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed class AtualizarMeusDadosRequest : DadosPessoaisRequest, IRequest<MeusDadosDto>
 {
@@ -16,10 +11,8 @@ public sealed class AtualizarMeusDadosRequest : DadosPessoaisRequest, IRequest<M
     [JsonIgnore] public string IpResponsavel { get; set; } = string.Empty;
 }
 
-/// <summary>GET /api/Me: dados do usuário do token.</summary>
 public sealed record ObterMeusDadosQuery(Guid UsuarioId) : IRequest<MeusDadosDto>;
 
-/// <summary>Dados do próprio usuário (GET/PUT /api/Me). Sem situação, auditoria, senha ou metadados do cargo.</summary>
 public sealed class MeusDadosDto
 {
     public Guid Id { get; set; }
@@ -39,7 +32,6 @@ public sealed class MeusDadosDto
     public DateOnly? DataExpiracao { get; set; }
     public EnderecoDto? Endereco { get; set; }
 
-    /// <summary>Rota autenticada da própria foto (null sem foto).</summary>
     public string? FotoUrl => PossuiFoto ? "/api/Me/foto" : null;
 
     public required MeCargoDto Cargo { get; set; }
@@ -47,22 +39,15 @@ public sealed class MeusDadosDto
     [JsonIgnore] public bool PossuiFoto { get; set; }
 }
 
-/// <summary>GET /api/Me/Eventos: eventos ativos dos quais o usuário do token é participante ativo.</summary>
 public sealed record ListarMeusEventosQuery(Guid UsuarioId) : IRequest<MeusEventosResponse>;
 
-/// <summary>GET /api/Me/Eventos/{id}: null quando o evento não existe, foi excluído ou o usuário não participa dele.</summary>
 public sealed record ObterMeuEventoQuery(Guid UsuarioId, Guid EventoId) : IRequest<EventoParticipanteDto?>;
 
 public sealed record MeusEventosResponse
 {
-    /// <summary>Em ordem de data (passados e futuros), depois local e id.</summary>
     public required IReadOnlyList<EventoParticipanteDto> Items { get; init; }
 }
 
-/// <summary>
-/// Evento visto pelo participante: título, descrição, data, local, composição do valor por membro e a própria cobrança. Não traz os
-/// outros participantes, o total do evento, os lançamentos dos demais, a versão nem o agrupamento administrativo.
-/// </summary>
 public sealed record EventoParticipanteDto
 {
     public Guid Id { get; init; }
@@ -76,22 +61,29 @@ public sealed record EventoParticipanteDto
     public IReadOnlyList<EventoItemAdicionalDto> ItensAdicionais { get; init; } = [];
     public decimal ValorPorMembro { get; init; }
 
-    /// <summary>Nula quando o evento não tem valor a pagar (valor por membro zero): o membro participa sem cobrança.</summary>
+    public ModalidadeCobrancaEvento ModalidadeCobranca { get; init; } = ModalidadeCobrancaEvento.PorMembro;
+
     public MinhaCobrancaDto? MinhaCobranca { get; init; }
 
-    /// <summary>Devoluções do próprio participante neste evento (redução do valor ou estorno); vazio quando não há nenhuma.</summary>
     public IReadOnlyList<MinhaDevolucaoDto> MinhasDevolucoes { get; init; } = [];
 }
 
-/// <summary>Lançamento do próprio participante gerado pelo evento.</summary>
-public sealed record MinhaCobrancaDto(decimal Valor, DateOnly Vencimento, StatusLancamento Status);
+public sealed record MinhaCobrancaDto(decimal Valor, DateOnly Vencimento, StatusLancamento Status)
+{
+    // Issue #254: só os dados do próprio participante: recebido, saldo, crédito, composição por item e recebimentos.
+    public decimal Recebido { get; init; }
+    public decimal Saldo { get; init; }
+    public decimal Credito { get; init; }
+    public IReadOnlyList<EventoParcelaDto> Itens { get; init; } = [];
+    public IReadOnlyList<EventoExtraDto> Extras { get; init; } = [];
+    public IReadOnlyList<MeuRecebimentoDto> Recebimentos { get; init; } = [];
+}
 
-/// <summary>Devolução ao próprio participante: valor esperado e, depois da baixa, o valor efetivamente devolvido, a data e a justificativa.</summary>
+public sealed record MeuRecebimentoDto(DateOnly Data, decimal Valor);
+
 public sealed record MinhaDevolucaoDto(decimal Valor, DateOnly Vencimento, StatusLancamento Status, decimal? ValorDevolvido,
     DateOnly? DataDevolucao, string? Justificativa);
 
-/// <summary>GET /api/Membros: usuários ativos para selecionar participantes e cobrados.</summary>
 public sealed record ListarMembrosQuery : IRequest<IReadOnlyList<MembroResumoDto>>;
 
-/// <summary>Identificação mínima de um membro: sem documentos, contato, saúde, responsável, endereço ou foto.</summary>
 public sealed record MembroResumoDto(Guid Id, string Nome, string Cargo, string Role);

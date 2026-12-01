@@ -16,13 +16,10 @@ public sealed class TesourariaService(AlmiranteDbContext db, DataCivil dataCivil
         var mesAtual = new DateOnly(hoje.Year, hoje.Month, 1);
         var primeiroMes = mesAtual.AddMonths(1 - MESES_RECEITAS_DESPESAS);
 
-        var totais = await PagamentosRegistrados.Entre(db.Lancamentos.AsNoTracking(), primeiroMes, mesAtual.AddMonths(1).AddDays(-1))
-            .GroupBy(l => new { l.DataPagamento!.Value.Year, l.DataPagamento.Value.Month, l.TipoFluxo })
-            .Select(g => new { g.Key.Year, g.Key.Month, g.Key.TipoFluxo, Total = g.Sum(l => l.ValorPago!.Value) })
-            .ToListAsync(ct);
+        var totais = await PagamentosRegistrados.TotaisPorMesAsync(db, primeiroMes, mesAtual.AddMonths(1).AddDays(-1), ct);
 
         decimal Total(DateOnly mes, TipoFluxoLancamento fluxo) =>
-            totais.Where(t => t.Year == mes.Year && t.Month == mes.Month && t.TipoFluxo == fluxo).Sum(t => t.Total);
+            totais.Where(t => t.Ano == mes.Year && t.Mes == mes.Month && t.TipoFluxo == fluxo).Sum(t => t.Total);
 
         var receitasDespesas = Enumerable.Range(0, MESES_RECEITAS_DESPESAS)
             .Select(primeiroMes.AddMonths)
@@ -32,11 +29,10 @@ public sealed class TesourariaService(AlmiranteDbContext db, DataCivil dataCivil
 
         // Issue #239: com saldo de abertura, o caixa parte dele e soma só os pagamentos a partir da data de referência (inclusive).
         var abertura = await db.SaldosAberturaCaixa.AsNoTracking().Select(s => new { s.Valor, s.DataReferencia }).SingleOrDefaultAsync(ct);
-        var pagamentos = abertura is null
-            ? PagamentosRegistrados.Ate(db.Lancamentos.AsNoTracking(), hoje)
-            : PagamentosRegistrados.Entre(db.Lancamentos.AsNoTracking(), abertura.DataReferencia, hoje);
+        var movimentado = await PagamentosRegistrados.TotaisPorMesAsync(db, abertura?.DataReferencia, hoje, ct);
         var saldoEmCaixa = (abertura?.Valor ?? 0m)
-            + await pagamentos.SumAsync(l => l.TipoFluxo == TipoFluxoLancamento.Entrada ? l.ValorPago!.Value : -l.ValorPago!.Value, ct);
+            + movimentado.Sum(t => t.TipoFluxo == TipoFluxoLancamento.Entrada ? t.Total : -t.Total);
+        var (saldoAReceber, saldoAPagar) = await PagamentosRegistrados.SaldosEmAbertoAsync(db, ct);
 
         var mensalidadesPendentes = await db.Lancamentos.AsNoTracking()
             .CountAsync(l => l.Ativo && l.TipoFluxo == TipoFluxoLancamento.Entrada && l.Finalidade == LancamentoFinalidades.Mensalidade
@@ -47,7 +43,7 @@ public sealed class TesourariaService(AlmiranteDbContext db, DataCivil dataCivil
         return new TesourariaResumoResponse
         {
             SaldoEmCaixa = saldoEmCaixa, ReceitaMes = mes.Entradas, DespesasMes = mes.Saidas, MensalidadesPendentes = mensalidadesPendentes,
-            ReceitasDespesas = receitasDespesas,
+            ReceitasDespesas = receitasDespesas, SaldoAReceber = saldoAReceber, SaldoAPagar = saldoAPagar,
         };
     }
 }

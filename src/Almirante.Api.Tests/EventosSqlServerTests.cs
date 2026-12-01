@@ -215,7 +215,7 @@ public sealed class EventosSqlServerTests(EventosSqlFixture fx) : IClassFixture<
         Assert.Empty(await LancamentosDe(dto.Id));
 
         var participantes = await ParticipantesDe(dto.Id);
-        Assert.Equal(m.Order(), participantes.Select(p => p.MembroId).Order());
+        Assert.Equal(m.Order(), participantes.Select(p => p.MembroId!.Value).Order());
         Assert.All(participantes, p => Assert.Equal(((Guid?)null, true), (p.LancamentoId, p.Ativo)));
 
         var notificacoes = await Db(db => db.Notificacoes.AsNoTracking().Where(n => n.EventoId == dto.Id).ToListAsync());
@@ -757,7 +757,6 @@ public sealed class EventosSqlServerTests(EventosSqlFixture fx) : IClassFixture<
         Assert.Equal(mesPassado, (await EventosTestKit.LerAsync(corrigido)).DataEvento);
     }
 
-    /// <summary>Issue #209: com Pago, o aumento, a inclusão, a remoção de quem pagou (antes da data, sem estorno) e a data seguem travados.</summary>
     [Fact]
     public async Task Put_ComLancamentoPago_BloqueiaValorParticipantesEData_PreservandoOPagamento()
     {
@@ -780,7 +779,6 @@ public sealed class EventosSqlServerTests(EventosSqlFixture fx) : IClassFixture<
         Assert.Equal(dto.Versao, (await ObterAsync(dto.Id)).Versao);
     }
 
-    /// <summary>Issue #184: Atrasado é um Pendente vencido; não trava o cadastro e, com a data ainda por vir, volta a Pendente.</summary>
     [Fact]
     public async Task Put_ComLancamentoAtrasado_AtualizaValorParticipantesEData_EVoltaAPendenteComDataFutura()
     {
@@ -904,13 +902,13 @@ public sealed class EventosSqlServerTests(EventosSqlFixture fx) : IClassFixture<
         Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         var alterado = await EventosTestKit.LerAsync(response);
         Assert.Equal((15m, 45m, 3), (alterado.ValorPorMembro, alterado.Total, alterado.QuantidadeMembros));
-        Assert.Equal(m.Order(), alterado.Lancamentos.Select(l => l.MembroId));
+        Assert.Equal(m.Order(), alterado.Lancamentos.Select(l => l.MembroId!.Value));
 
         var lancamentos = await LancamentosDe(dto.Id);
         Assert.Equal(m.Order(), lancamentos.Select(l => l.MembroId!.Value).Order());
         Assert.All(lancamentos, l => Assert.Equal((15m, StatusLancamento.Pendente, true, dto.DataEvento), (l.Valor, l.Status, l.Ativo, l.Vencimento)));
         var participantes = (await ParticipantesDe(dto.Id)).Where(p => p.Ativo).ToList();
-        Assert.Equal(lancamentos.Select(l => (l.MembroId!.Value, l.Id)).Order(), participantes.Select(p => (p.MembroId, p.LancamentoId!.Value)).Order());
+        Assert.Equal(lancamentos.Select(l => (l.MembroId!.Value, l.Id)).Order(), participantes.Select(p => (p.MembroId!.Value, p.LancamentoId!.Value)).Order());
     }
 
     [Fact]

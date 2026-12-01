@@ -22,6 +22,9 @@ public sealed class Evento
 
     public decimal ValorPorMembro { get; set; }
 
+    // Issue #250: eventos legados ficam em PorMembro; RateioPorItem usa evento_itens_custo e evento_parcelas (ValorPorMembro fica zero).
+    public ModalidadeCobrancaEvento ModalidadeCobranca { get; set; } = ModalidadeCobrancaEvento.PorMembro;
+
     public bool Ativo { get; set; } = true;
 
     // Issue #238: situação operacional do passeio, igual em todos os cadastros do mesmo EventoGrupoId. Independe do financeiro.

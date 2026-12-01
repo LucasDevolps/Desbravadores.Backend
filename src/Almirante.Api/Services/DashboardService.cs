@@ -55,10 +55,8 @@ public sealed class DashboardService(AlmiranteDbContext db, DataCivil dataCivil)
 
     private async Task<DashboardFinanceiroDto> FinanceiroAsync(DateOnly inicial, DateOnly final, CancellationToken ct)
     {
-        var totais = await PagamentosRegistrados.Entre(db.Lancamentos.AsNoTracking(), inicial, final)
-            .GroupBy(l => l.TipoFluxo)
-            .Select(g => new { TipoFluxo = g.Key, Total = g.Sum(l => l.ValorPago!.Value) })
-            .ToListAsync(ct);
+        // Issue #254: por movimentação, na data efetiva (recebimentos parciais entram cada um no seu mês).
+        var totais = await PagamentosRegistrados.TotaisPorMesAsync(db, inicial, final, ct);
         var entradas = totais.Where(t => t.TipoFluxo == TipoFluxoLancamento.Entrada).Sum(t => t.Total);
         var saidas = totais.Where(t => t.TipoFluxo == TipoFluxoLancamento.Saida).Sum(t => t.Total);
         return new DashboardFinanceiroDto(entradas - saidas, entradas, saidas);

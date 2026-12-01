@@ -54,10 +54,6 @@ public sealed class LancamentoGeralService(AlmiranteDbContext db, TimeProvider c
         return new(RegistrarLancamentoOutcome.GeralCriado, null, CriarResposta(operation));
     }
 
-    /// <summary>
-    /// Hash da operação idempotente. O do modo geral não mudou (operações antigas continuam reconhecidas); o individual inclui
-    /// o membro, então a mesma chave usada no outro modo, ou para outro membro, é conflito.
-    /// </summary>
     public static string CalcularHash(RegistrarLancamentoRequest request)
     {
         var canonical = string.Join('|',
@@ -70,6 +66,12 @@ public sealed class LancamentoGeralService(AlmiranteDbContext db, TimeProvider c
         if (!request.AplicarATodosOsMembros)
         {
             canonical = $"individual|{request.MembroId:D}|{canonical}";
+            if (request.Favorecido is not null || request.EventoId is not null || request.Pagamento is not null)
+            {
+                canonical += string.Join('|', "|despesa", request.Favorecido?.Trim() ?? "", request.EventoId?.ToString("D") ?? "",
+                    request.EventoItemId?.ToString("D") ?? "", request.Pagamento?.DataPagamento?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
+                    request.Pagamento?.ValorPago?.ToString("F2", CultureInfo.InvariantCulture) ?? "");
+            }
         }
 
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));

@@ -14,6 +14,10 @@ public sealed record TesourariaResumoResponse
 
     public required int MensalidadesPendentes { get; init; }
 
+    // Issue #254: o que ainda falta entrar (cobranças em aberto, descontado o já recebido) e o que falta pagar (despesas e devoluções).
+    public decimal SaldoAReceber { get; init; }
+    public decimal SaldoAPagar { get; init; }
+
     public required IReadOnlyList<TesourariaCompetenciaDto> ReceitasDespesas { get; init; }
 }
 

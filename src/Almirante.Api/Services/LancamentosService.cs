@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Linq.Expressions;
 using Almirante.Api.Data;
 using Almirante.Api.Dtos;
@@ -67,19 +69,31 @@ public sealed class LancamentosService(
             return await ReutilizarAsync(registrada, hash!, null, ct);
         }
 
-        var membro = await db.Usuarios.AsNoTracking()
+        var membro = request.MembroId is null ? null : await db.Usuarios.AsNoTracking()
             .Where(u => u.Id == request.MembroId && u.Ativo)
             .Select(u => new { u.Id, u.Nome })
             .SingleOrDefaultAsync(ct);
-        if (membro is null)
+        if (membro is null && request.MembroId is not null)
         {
             return new(RegistrarLancamentoOutcome.MembroNaoEncontrado, null, null);
         }
 
+        await ExigirVinculoDeDespesaAsync(request, ct);
         var agora = clock.GetUtcNow().UtcDateTime;
         var operacaoId = chave is null ? (Guid?)null : Guid.NewGuid();
-        var entity = LancamentoMapping.Criar(request, membro.Id, operacaoId, agora);
+        var entity = LancamentoMapping.Criar(request, membro?.Id, operacaoId, agora);
         db.Lancamentos.Add(entity);
+        if (request.Pagamento is { DataPagamento: { } dataPagamento, ValorPago: { } valorPago })
+        {
+            // Issue #253: conta já paga no cadastro: a baixa entra no caixa uma única vez, na data efetiva.
+            entity.Status = StatusLancamento.Pago;
+            entity.DataPagamento = dataPagamento;
+            entity.ValorPago = valorPago;
+            entity.PagamentoRegistradoPorUsuarioId = request.UsuarioSolicitanteId;
+            entity.PagamentoRegistradoEmUtc = agora;
+            db.MovimentacoesCaixa.Add(NovoMovimento(entity, OrigemMovimentacao.Pagamento, dataPagamento, valorPago, request.UsuarioSolicitanteId,
+                agora, null, null));
+        }
         if (operacaoId is { } id)
         {
             db.LancamentosOperacoes.Add(LancamentoGeralService.NovaOperacao(request, id, chave!, hash!, 1, 1, agora));
@@ -113,14 +127,13 @@ public sealed class LancamentosService(
             sinal.Sinalizar();
         }
 
-        var response = LancamentoMapping.ToDto(entity) with { MembroNome = membro.Nome };
+        var response = LancamentoMapping.ToDto(entity) with { MembroNome = membro?.Nome ?? entity.Favorecido ?? string.Empty };
         return new(RegistrarLancamentoOutcome.LancamentoUnicoCriado, response, null);
     }
 
     private Task<LancamentoOperacao?> LerOperacaoAsync(string chave, CancellationToken ct) =>
         db.LancamentosOperacoes.AsNoTracking().SingleOrDefaultAsync(o => o.IdempotencyKey == chave, ct);
 
-    /// <summary>Reenvio com a mesma chave: mesmos dados devolvem o lançamento da operação (201 se for a própria tentativa).</summary>
     private async Task<RegistrarLancamentoResult> ReutilizarAsync(LancamentoOperacao operacao, string hash, Guid? propriaOperacaoId, CancellationToken ct)
     {
         if (!string.Equals(operacao.RequestHash, hash, StringComparison.Ordinal))
@@ -158,6 +171,11 @@ public sealed class LancamentosService(
         var valorMudou = request.Valor.HasValue && request.Valor.Value != entity.Valor;
         if (entity.EventoId is not null)
         {
+            if ((statusMudou || valorMudou) && await EhCobrancaRateadaAsync(entity, ct))
+            {
+                throw CobrancaRateadaConflito();
+            }
+
             ExigirSemAlteracaoDeEvento(entity, request);
             if (valorMudou)
             {
@@ -181,6 +199,12 @@ public sealed class LancamentosService(
             var valor = request.Valor ?? entity.Valor;
             return await AtualizarComTravaDoEventoAsync(id, eventoId, request.UsuarioResponsavelId, (lancamento, _, valorPorMembro) =>
             {
+                AlterarCobranca(lancamento, valorPorMembro);
+                return Task.CompletedTask;
+            }, l => l.Status == status && l.Valor == valor, ct);
+
+            void AlterarCobranca(Lancamento lancamento, decimal valorPorMembro)
+            {
                 ExigirSemAlteracaoDeEvento(lancamento, request);
                 var ajustaValor = request.Valor.HasValue && request.Valor.Value != lancamento.Valor;
                 if (ajustaValor)
@@ -196,7 +220,7 @@ public sealed class LancamentosService(
                 }
 
                 AplicarAlteracoes(lancamento, request);
-            }, l => l.Status == status && l.Valor == valor, ct);
+            }
         }
 
         AplicarAlteracoes(entity, request);
@@ -228,6 +252,29 @@ public sealed class LancamentosService(
         var dataPagamento = request.DataPagamento!.Value;
         var valorPago = request.ValorPago!.Value;
         var usuarioId = request.UsuarioResponsavelId;
+        var chave = registro ? EventoRegras.NormalizarIdempotencyKey(request.IdempotencyKey) : null;
+        var hash = chave is null ? null : HashPagamento(entity.Id, dataPagamento, valorPago);
+        if (chave is not null && await db.MovimentacoesCaixa.AsNoTracking().SingleOrDefaultAsync(m => m.IdempotencyKey == chave, ct) is { } anterior)
+        {
+            // Issue #253: reenvio da mesma baixa devolve o estado atual, sem uma segunda saída no caixa.
+            if (anterior.LancamentoId != entity.Id || anterior.RequestHash != hash)
+            {
+                throw ApiProblemException.Conflict("Chave de idempotência já usada com dados diferentes.",
+                    "O header Idempotency-Key informado já foi usado em outro pagamento ou com outra data/valor.");
+            }
+
+            return await GetByIdAsync(entity.Id, ct);
+        }
+
+        if (await EhCobrancaRateadaAsync(entity, ct) || await db.MovimentacoesCaixa.AnyAsync(m => m.LancamentoId == entity.Id && m.Ativo
+                && m.Origem == OrigemMovimentacao.Recebimento, ct))
+        {
+            throw ApiProblemException.Conflict("Cobrança paga por recebimentos.",
+                "Esta cobrança recebe por POST /api/Lancamentos/{id}/Recebimentos (pagamentos parciais com distribuição por item); " +
+                "corrija um recebimento com o estorno dele.",
+                new Dictionary<string, object?> { ["codigo"] = CodigoCobrancaComRecebimentos });
+        }
+
         ValidarPagamento(entity, valorPago, registro);
 
         // Issue #209: as devoluções foram calculadas sobre o valor pago; mudá-lo depois deixaria a devolução maior que o que entrou.
@@ -238,7 +285,7 @@ public sealed class LancamentosService(
                 "O valor pago não pode ser corrigido depois que uma devolução foi gerada sobre ele. A data do pagamento ainda pode ser corrigida.");
         }
 
-        void Aplicar(Lancamento lancamento, DateTime agora)
+        async Task Aplicar(Lancamento lancamento, DateTime agora)
         {
             ValidarPagamento(lancamento, valorPago, registro);
             lancamento.Status = StatusLancamento.Pago;
@@ -246,6 +293,8 @@ public sealed class LancamentosService(
             lancamento.ValorPago = valorPago;
             lancamento.PagamentoRegistradoPorUsuarioId = usuarioId;
             lancamento.PagamentoRegistradoEmUtc = agora;
+            await RegistrarMovimentoAsync(lancamento, OrigemMovimentacao.Pagamento, dataPagamento, valorPago, usuarioId, agora, chave, hash,
+                substituir: !registro, "Correção do pagamento", ct);
         }
 
         if (entity.EventoId is { } eventoId && db.Database.IsRelational())
@@ -256,7 +305,7 @@ public sealed class LancamentosService(
         }
 
         var agora = clock.GetUtcNow().UtcDateTime;
-        Aplicar(entity, agora);
+        await Aplicar(entity, agora);
         entity.DataAtualizacao = agora;
         entity.AtualizadoPorUsuarioId = usuarioId;
         await SalvarAsync(ct);
@@ -269,10 +318,6 @@ public sealed class LancamentosService(
     public Task<LancamentoDto?> AtualizarDevolucaoAsync(AtualizarDevolucaoRequest request, CancellationToken ct) =>
         AplicarDevolucaoAsync(request, registro: false, ct);
 
-    /// <summary>
-    /// Issue #209: baixa (ou correção da baixa) de uma devolução de evento. O tesoureiro digita o valor devolvido, até o esperado; quando
-    /// ele difere do esperado, a justificativa é obrigatória. Formato da justificativa e data são conferidos no validador.
-    /// </summary>
     private async Task<LancamentoDto?> AplicarDevolucaoAsync(DevolucaoLancamentoRequest request, bool registro, CancellationToken ct)
     {
         var entity = await db.Lancamentos.Include(l => l.Membro).SingleOrDefaultAsync(l => l.Id == request.Id && l.Ativo, ct);
@@ -287,7 +332,7 @@ public sealed class LancamentosService(
         var usuarioId = request.UsuarioResponsavelId;
         ValidarDevolucao(entity, valorDevolvido, justificativa, registro);
 
-        void Aplicar(Lancamento lancamento, DateTime agora)
+        async Task Aplicar(Lancamento lancamento, DateTime agora)
         {
             ValidarDevolucao(lancamento, valorDevolvido, justificativa, registro);
             lancamento.Status = StatusLancamento.Pago;
@@ -296,6 +341,8 @@ public sealed class LancamentosService(
             lancamento.DevolucaoJustificativa = justificativa;
             lancamento.PagamentoRegistradoPorUsuarioId = usuarioId;
             lancamento.PagamentoRegistradoEmUtc = agora;
+            await RegistrarMovimentoAsync(lancamento, OrigemMovimentacao.Devolucao, dataDevolucao, valorDevolvido, usuarioId, agora, null, null,
+                substituir: !registro, "Correção da devolução", ct);
         }
 
         if (db.Database.IsRelational())
@@ -306,7 +353,7 @@ public sealed class LancamentosService(
         }
 
         var agora = clock.GetUtcNow().UtcDateTime;
-        Aplicar(entity, agora);
+        await Aplicar(entity, agora);
         entity.DataAtualizacao = agora;
         entity.AtualizadoPorUsuarioId = usuarioId;
         await SalvarAsync(ct);
@@ -350,13 +397,8 @@ public sealed class LancamentosService(
         "Devolução de evento não muda por este endpoint: a baixa e a correção são feitas em /api/Lancamentos/{id}/Devolucao, e valor, " +
         "membro e vencimento vêm do evento.");
 
-    /// <summary>
-    /// Altera um lançamento de evento depois de travar a linha do evento (mesma ordem de locks de /api/Eventos),
-    /// com retentativa segura: se o commit ficou incerto, devolve o estado gravado em vez de repetir. Cobrança precisa estar
-    /// ligada a um participante ativo; devolução (<paramref name="exigirParticipante"/> false) só precisa estar ativa no evento.
-    /// </summary>
     private async Task<LancamentoDto> AtualizarComTravaDoEventoAsync(Guid lancamentoId, Guid eventoId, Guid usuarioId,
-        Action<Lancamento, DateTime, decimal> alterar, Expression<Func<Lancamento, bool>> jaEfetivado, CancellationToken ct,
+        Func<Lancamento, DateTime, decimal, Task> alterar, Expression<Func<Lancamento, bool>> jaEfetivado, CancellationToken ct,
         bool exigirParticipante = true)
     {
         var agora = clock.GetUtcNow().UtcDateTime;
@@ -402,7 +444,7 @@ public sealed class LancamentosService(
 
                 var valorPorMembro = await db.Eventos.AsNoTracking().Where(e => e.Id == eventoId)
                     .Select(e => e.ValorPorMembro).SingleAsync(ct);
-                alterar(entity, agora, valorPorMembro);
+                await alterar(entity, agora, valorPorMembro);
                 entity.DataAtualizacao = agora;
                 entity.AtualizadoPorUsuarioId = usuarioId;
                 await SalvarAsync(ct);
@@ -415,6 +457,75 @@ public sealed class LancamentosService(
 
             return dto;
         });
+    }
+
+    public const string CodigoCobrancaComRecebimentos = "COBRANCA_COM_RECEBIMENTOS";
+
+    internal static ApiProblemException CobrancaRateadaConflito() => ApiProblemException.Conflict("Cobrança de evento rateado.",
+        "O valor e o status de uma cobrança de evento rateado vêm das parcelas: ajuste em PUT /api/Eventos/{id}/Participantes/{participanteId}/Ajuste " +
+        "e registre recebimentos em POST /api/Lancamentos/{id}/Recebimentos.",
+        new Dictionary<string, object?> { ["codigo"] = CodigoCobrancaComRecebimentos });
+
+    private Task<bool> EhCobrancaRateadaAsync(Lancamento lancamento, CancellationToken ct) =>
+        lancamento.EventoId is { } eventoId && lancamento.LancamentoOrigemId is null
+            ? db.Eventos.AsNoTracking().AnyAsync(e => e.Id == eventoId && e.ModalidadeCobranca == ModalidadeCobrancaEvento.RateioPorItem, ct)
+            : Task.FromResult(false);
+
+    public static string HashPagamento(Guid lancamentoId, DateOnly data, decimal valor) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+        $"pagamento|{lancamentoId:D}|{data.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}|{valor.ToString("F2", CultureInfo.InvariantCulture)}")));
+
+    internal static MovimentacaoCaixa NovoMovimento(Lancamento lancamento, OrigemMovimentacao origem, DateOnly data, decimal valor, Guid usuarioId,
+        DateTime agora, string? chave, string? hash) => new()
+    {
+        Id = Guid.NewGuid(),
+        LancamentoId = lancamento.Id,
+        TipoFluxo = lancamento.TipoFluxo,
+        Data = data,
+        Valor = valor,
+        Origem = origem,
+        IdempotencyKey = chave,
+        RequestHash = hash,
+        RegistradoPorUsuarioId = usuarioId,
+        RegistradoEmUtc = agora,
+        Ativo = true,
+    };
+
+    // Issues #252 e #254: cada pagamento registrado vira uma movimentação na data efetiva; a correção desativa a anterior (com motivo,
+    // responsável e data) e registra a nova, de modo que o caixa conta o valor uma única vez e o histórico fica preservado.
+    private async Task RegistrarMovimentoAsync(Lancamento lancamento, OrigemMovimentacao origem, DateOnly data, decimal valor, Guid usuarioId,
+        DateTime agora, string? chave, string? hash, bool substituir, string motivoSubstituicao, CancellationToken ct)
+    {
+        if (substituir)
+        {
+            foreach (var anterior in await db.MovimentacoesCaixa.Where(m => m.LancamentoId == lancamento.Id && m.Ativo).ToListAsync(ct))
+            {
+                anterior.Ativo = false;
+                anterior.DesativacaoMotivo = motivoSubstituicao;
+                anterior.DesativadoPorUsuarioId = usuarioId;
+                anterior.DesativadoEmUtc = agora;
+            }
+        }
+
+        db.MovimentacoesCaixa.Add(NovoMovimento(lancamento, origem, data, valor, usuarioId, agora, chave, hash));
+    }
+
+    private async Task ExigirVinculoDeDespesaAsync(RegistrarLancamentoRequest request, CancellationToken ct)
+    {
+        if (request.EventoId is not { } eventoId)
+        {
+            return;
+        }
+
+        if (!await db.Eventos.AsNoTracking().AnyAsync(e => e.Id == eventoId && e.Ativo, ct))
+        {
+            throw ApiProblemException.NotFound("Evento não encontrado.", "eventoId não existe ou está inativo.");
+        }
+
+        if (request.EventoItemId is { } itemId &&
+            !await db.EventosItensCusto.AsNoTracking().AnyAsync(i => i.Id == itemId && i.EventoId == eventoId && i.Ativo, ct))
+        {
+            throw ApiProblemException.Invalid("eventoItemId", "eventoItemId não é um item de custo ativo do evento informado.");
+        }
     }
 
     private async Task SalvarAsync(CancellationToken ct)
@@ -470,10 +581,6 @@ public sealed class LancamentosService(
         }
     }
 
-    /// <summary>
-    /// Issue #184: a rotina de vencimento marcaria de novo como Atrasado um lançamento posto em Pendente com vencimento passado. Só a
-    /// troca para Pendente é recusada; reenviar o status atual, ou mudar só o vencimento, segue aceito.
-    /// </summary>
     private static void ExigirPendenteNaoVencido(Lancamento entity, UpdateLancamentoRequest request, DateOnly hoje)
     {
         var vencimento = request.Vencimento ?? entity.Vencimento;

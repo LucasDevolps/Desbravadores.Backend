@@ -10,7 +10,13 @@ internal static class LancamentoMapping
     {
         Id = lancamento.Id,
         MembroId = lancamento.MembroId,
-        MembroNome = lancamento.Membro != null ? lancamento.Membro.Nome : string.Empty,
+        MembroNome = lancamento.Membro != null ? lancamento.Membro.Nome
+            : lancamento.Visitante != null ? lancamento.Visitante.Nome
+            : lancamento.Favorecido ?? string.Empty,
+        VisitanteId = lancamento.VisitanteId,
+        Favorecido = lancamento.Favorecido,
+        DespesaEventoId = lancamento.DespesaEventoId,
+        DespesaItemId = lancamento.DespesaItemId,
         Finalidade = lancamento.Finalidade,
         Descricao = lancamento.Descricao,
         Categoria = lancamento.Categoria,
@@ -24,7 +30,12 @@ internal static class LancamentoMapping
         ValorPago = lancamento.ValorPago,
         ValorRestante = lancamento.ValorPago != null
             ? lancamento.Valor - lancamento.ValorPago
-            : lancamento.Status == StatusLancamento.Pago ? (decimal?)null : lancamento.Valor,
+            : lancamento.Status == StatusLancamento.Pago ? (decimal?)null
+            : lancamento.Valor - lancamento.Movimentacoes.Where(m => m.Ativo).Sum(m => m.Valor),
+        ValorRecebido = lancamento.Movimentacoes.Any()
+            ? lancamento.Movimentacoes.Where(m => m.Ativo).Sum(m => m.Valor)
+            : lancamento.ValorPago ?? 0m,
+        PagamentoSemDados = lancamento.Status == StatusLancamento.Pago && lancamento.DataPagamento == null && !lancamento.Movimentacoes.Any(),
         PagamentoRegistradoPorUsuarioId = lancamento.PagamentoRegistradoPorUsuarioId,
         PagamentoRegistradoEmUtc = lancamento.PagamentoRegistradoEmUtc,
         LancamentoOrigemId = lancamento.LancamentoOrigemId,
@@ -34,10 +45,13 @@ internal static class LancamentoMapping
 
     public static readonly Func<Lancamento, LancamentoDto> ToDto = Projection.Compile();
 
-    public static Lancamento Criar(RegistrarLancamentoRequest request, Guid membroId, Guid? operacaoId, DateTime criadoEmUtc) => new()
+    public static Lancamento Criar(RegistrarLancamentoRequest request, Guid? membroId, Guid? operacaoId, DateTime criadoEmUtc) => new()
     {
         Id = Guid.NewGuid(),
         MembroId = membroId,
+        Favorecido = string.IsNullOrWhiteSpace(request.Favorecido) ? null : EventoRegras.NormalizarTitulo(request.Favorecido),
+        DespesaEventoId = request.EventoId,
+        DespesaItemId = request.EventoItemId,
         Finalidade = request.Finalidade,
         Descricao = request.Descricao,
         Categoria = request.Categoria,

@@ -106,6 +106,7 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         ConfigurarSecretaria(modelBuilder);
         ConfigurarTesouraria(modelBuilder);
         ConfigurarTrocaEmail(modelBuilder);
+        ConfigurarRateio(modelBuilder);
 
         modelBuilder.Entity<Usuario>(entity =>
         {
@@ -182,7 +183,9 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
                 table.HasCheckConstraint("CK_Lancamentos_Status", "[Status] IN (0, 1, 2)");
                 table.HasCheckConstraint("CK_Lancamentos_TipoFluxo", "[TipoFluxo] IN (0, 1)");
                 table.HasCheckConstraint("CK_Lancamentos_Pagamento", CheckPagamento);
-                table.HasCheckConstraint("CK_Lancamentos_Devolucao", CheckDevolucao);
+                table.HasCheckConstraint("CK_Lancamentos_Devolucao", CheckDevolucaoComVisitante);
+                table.HasCheckConstraint("CK_Lancamentos_Despesa", CheckDespesa);
+                table.HasCheckConstraint("CK_Lancamentos_Pessoa", "[MembroId] IS NULL OR [VisitanteId] IS NULL");
                 table.HasCheckConstraint("CK_Lancamentos_ValorAjustado", CheckValorAjustado);
             });
             entity.HasKey(l => l.Id);
@@ -199,6 +202,13 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
                 .HasMaxLength(DevolucaoMotivoMaximo).IsUnicode(false);
             entity.Property(l => l.DevolucaoJustificativa).HasColumnType($"varchar({DevolucaoJustificativaMaximo})")
                 .HasMaxLength(DevolucaoJustificativaMaximo).IsUnicode(false);
+            Varchar(entity.Property(l => l.Favorecido), FavorecidoMaximo);
+            entity.HasIndex(l => l.VisitanteId).HasFilter("[VisitanteId] IS NOT NULL");
+            entity.HasIndex(l => l.DespesaEventoId).HasFilter("[DespesaEventoId] IS NOT NULL");
+            entity.HasIndex(l => l.DespesaItemId).HasFilter("[DespesaItemId] IS NOT NULL");
+            entity.HasOne(l => l.Visitante).WithMany().HasForeignKey(l => l.VisitanteId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Evento>().WithMany().HasForeignKey(l => l.DespesaEventoId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<EventoItemCusto>().WithMany().HasForeignKey(l => l.DespesaItemId).OnDelete(DeleteBehavior.Restrict);
 
             entity.HasIndex(l => l.DataPagamento)
                 .HasFilter("[DataPagamento] IS NOT NULL")
@@ -295,7 +305,10 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
                     "AND [ValorPorMembro] = [TransporteValor] + [AlimentacaoValor] + [SeguroObrigatorio] + [ItensAdicionaisValor]");
                 table.HasCheckConstraint("CK_eventos_grupo", "[EventoReferenciaId] IS NOT NULL OR [EventoGrupoId] = [Id]");
                 table.HasCheckConstraint("CK_eventos_SituacaoOperacional", "[SituacaoOperacional] IN (1, 2, 3)");
+                table.HasCheckConstraint("CK_eventos_ModalidadeCobranca", "[ModalidadeCobranca] IN (1, 2)");
             });
+            entity.Property(e => e.ModalidadeCobranca).HasConversion<int>().HasDefaultValue(ModalidadeCobrancaEvento.PorMembro)
+                .HasSentinel((ModalidadeCobrancaEvento)0);
             entity.Property(e => e.SituacaoOperacional).HasConversion<int>().HasDefaultValue(SituacaoOperacionalEvento.Planejado)
                 .HasSentinel((SituacaoOperacionalEvento)0);
             entity.HasKey(e => e.Id);
@@ -336,7 +349,11 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
 
         modelBuilder.Entity<EventoMembro>(entity =>
         {
-            entity.ToTable("evento_membros", table => table.HasCheckConstraint("CK_evento_membros_Isencao", CheckIsencao));
+            entity.ToTable("evento_membros", table =>
+            {
+                table.HasCheckConstraint("CK_evento_membros_Isencao", CheckIsencao);
+                table.HasCheckConstraint("CK_evento_membros_Participante", CheckParticipante);
+            });
             entity.HasKey(m => m.Id);
             entity.Property(m => m.IsencaoMotivo).HasColumnType($"varchar({IsencaoMotivoMaximo})").HasMaxLength(IsencaoMotivoMaximo).IsUnicode(false);
             entity.HasIndex(m => m.IsencaoLancamentoId).HasFilter("[IsencaoLancamentoId] IS NOT NULL");
@@ -347,13 +364,18 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
             entity.HasIndex(m => new { m.EventoGrupoId, m.MembroId })
                 .IsUnique()
                 .HasDatabaseName("UX_evento_membros_grupo_membro_ativo")
-                .HasFilter("[Ativo] = 1");
+                .HasFilter("[Ativo] = 1 AND [MembroId] IS NOT NULL");
+            entity.HasIndex(m => new { m.EventoGrupoId, m.VisitanteId })
+                .IsUnique()
+                .HasDatabaseName("UX_evento_membros_grupo_visitante_ativo")
+                .HasFilter("[Ativo] = 1 AND [VisitanteId] IS NOT NULL");
 
             entity.HasOne(m => m.Evento).WithMany(e => e.Membros)
                 .HasForeignKey(m => new { m.EventoId, m.EventoGrupoId })
                 .HasPrincipalKey(e => new { e.Id, e.EventoGrupoId })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(m => m.MembroId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<Visitante>().WithMany().HasForeignKey(m => m.VisitanteId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Lancamento>().WithMany().HasForeignKey(m => m.LancamentoId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Lancamento>().WithMany().HasForeignKey(m => m.IsencaoLancamentoId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<Usuario>().WithMany().HasForeignKey(m => m.IsentoPorUsuarioId).OnDelete(DeleteBehavior.Restrict);

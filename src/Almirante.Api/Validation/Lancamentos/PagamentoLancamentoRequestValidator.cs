@@ -4,7 +4,7 @@ using FluentValidation;
 
 namespace Almirante.Api.Validation.Lancamentos;
 
-/// <summary>Regras comuns ao registro e à correção de pagamento; o teto pelo valor do lançamento é verificado no serviço.</summary>
+// Regras comuns ao registro e à correção de pagamento; o teto pelo valor do lançamento é verificado no serviço.
 public abstract class PagamentoLancamentoRequestValidator<T> : AbstractValidator<T> where T : PagamentoLancamentoRequest
 {
     protected PagamentoLancamentoRequestValidator(DataCivil dataCivil)
@@ -23,6 +23,11 @@ public abstract class PagamentoLancamentoRequestValidator<T> : AbstractValidator
             .Must(v => decimal.Round(v, 2) == v).WithMessage("valorPago deve ter no máximo 2 casas decimais.")
             .WithName("valorPago")
             .When(x => x.ValorPago.HasValue);
+
+        RuleFor(x => x.IdempotencyKey)
+            .Must(key => EventoRegras.NormalizarIdempotencyKey(key) is not null).WithMessage("Idempotency-Key deve ser um UUID válido.")
+            .OverridePropertyName("Idempotency-Key")
+            .When(x => !string.IsNullOrWhiteSpace(x.IdempotencyKey));
     }
 }
 

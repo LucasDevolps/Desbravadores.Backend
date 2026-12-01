@@ -73,6 +73,10 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         new("POST /api/Lancamentos/{id}/Devolucao", Modulo.Financeiro, () => Json(HttpMethod.Post, $"/api/Lancamentos/{Guid.NewGuid()}/Devolucao", new { dataPagamento = "2026-10-01", valorPago = 10m })),
         new("PUT /api/Lancamentos/{id}/Devolucao", Modulo.Financeiro, () => Json(HttpMethod.Put, $"/api/Lancamentos/{Guid.NewGuid()}/Devolucao", new { dataPagamento = "2026-10-01", valorPago = 10m })),
         new("DELETE /api/Lancamentos/{id}", Modulo.Financeiro, () => Json(HttpMethod.Delete, $"/api/Lancamentos/{Guid.NewGuid()}", new { motivo = "rbac" })),
+        // Issue #252: recebimentos sucessivos (registro e estorno com financeiro.pagamentos.registrar; histórico com financeiro.lancamentos.consultar).
+        new("POST /api/Lancamentos/{id}/Recebimentos", Modulo.Financeiro, () => Json(HttpMethod.Post, $"/api/Lancamentos/{Guid.NewGuid()}/Recebimentos", new { })),
+        new("GET /api/Lancamentos/{id}/Recebimentos", Modulo.Financeiro, () => new(HttpMethod.Get, $"/api/Lancamentos/{Guid.NewGuid()}/Recebimentos")),
+        new("POST /api/Lancamentos/{id}/Recebimentos/{recebimentoId}/Estorno", Modulo.Financeiro, () => Json(HttpMethod.Post, $"/api/Lancamentos/{Guid.NewGuid()}/Recebimentos/{Guid.NewGuid()}/Estorno", new { motivo = "rbac" })),
         new("GET /api/Tesouraria/Resumo", Modulo.Financeiro, () => new(HttpMethod.Get, "/api/Tesouraria/Resumo")),
         // Issue #239: saldo de abertura (consulta com financeiro.tesouraria.consultar; registro com financeiro.pagamentos.registrar).
         new("GET /api/Tesouraria/SaldoAbertura", Modulo.Financeiro, () => new(HttpMethod.Get, "/api/Tesouraria/SaldoAbertura")),
@@ -86,6 +90,12 @@ public sealed class AuthorizationTests(AlmiranteApiFactory factory) : IClassFixt
         new("DELETE /api/Eventos/{id}", Modulo.Eventos, () => Json(HttpMethod.Delete, $"/api/Eventos/{Guid.NewGuid()}", new { motivo = "rbac", versao = "AAAAAAAAB9E=" })),
         new("PUT /api/Eventos/{id}/Situacao", Modulo.Eventos, () => Json(HttpMethod.Put, $"/api/Eventos/{Guid.NewGuid()}/Situacao", new { })),
         new("POST /api/Eventos/{id}/Participantes/{membroId}/Estorno", Modulo.Eventos, () => Json(HttpMethod.Post, $"/api/Eventos/{Guid.NewGuid()}/Participantes/{Guid.NewGuid()}/Estorno", new { motivo = "rbac", versao = "AAAAAAAAB9E=" })),
+        // Issues #250 e #251: prévia, ajuste individual, crédito e visitantes do evento rateado.
+        new("POST /api/Eventos/{id}/Previa", Modulo.Eventos, () => Json(HttpMethod.Post, $"/api/Eventos/{Guid.NewGuid()}/Previa", EventosTestKit.Corpo(Guid.NewGuid()))),
+        new("POST /api/Eventos/{id}/Participantes/{participanteId}/Ajuste/Previa", Modulo.Eventos, () => Json(HttpMethod.Post, $"/api/Eventos/{Guid.NewGuid()}/Participantes/{Guid.NewGuid()}/Ajuste/Previa", new { motivo = "rbac", extras = Array.Empty<object>() })),
+        new("PUT /api/Eventos/{id}/Participantes/{participanteId}/Ajuste", Modulo.Eventos, () => Json(HttpMethod.Put, $"/api/Eventos/{Guid.NewGuid()}/Participantes/{Guid.NewGuid()}/Ajuste", new { motivo = "rbac", versao = "AAAAAAAAB9E=", extras = Array.Empty<object>() })),
+        new("POST /api/Eventos/{id}/Participantes/{participanteId}/Credito/Devolucao", Modulo.Eventos, () => Json(HttpMethod.Post, $"/api/Eventos/{Guid.NewGuid()}/Participantes/{Guid.NewGuid()}/Credito/Devolucao", new { motivo = "rbac", versao = "AAAAAAAAB9E=" })),
+        new("GET /api/Eventos/Visitantes", Modulo.Eventos, () => new(HttpMethod.Get, "/api/Eventos/Visitantes")),
 
         new("GET /api/Membros", Modulo.Membros, () => new(HttpMethod.Get, "/api/Membros")),
         new("GET /api/Dashboard", Modulo.Painel, () => new(HttpMethod.Get, "/api/Dashboard")),

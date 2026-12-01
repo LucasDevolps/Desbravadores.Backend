@@ -43,3 +43,24 @@ public sealed class DeleteEventoHandler(EventosService service) : IRequestHandle
         return Unit.Value;
     }
 }
+
+public sealed class PreviaEventoHandler(EventosService service) : IRequestHandler<PreviaEventoRequest, PreviaEventoDto>
+{
+    public Task<PreviaEventoDto> Handle(PreviaEventoRequest request, CancellationToken ct) => service.PreviaAsync(request, ct);
+}
+
+public sealed class AjusteParticipanteHandler(EventosService service) : IRequestHandler<AjusteParticipanteRequest, AjusteParticipanteDto>
+{
+    public Task<AjusteParticipanteDto> Handle(AjusteParticipanteRequest request, CancellationToken ct) => service.AjustarParticipanteAsync(request, ct);
+}
+
+public sealed class DevolverCreditoHandler(EventosService service) : IRequestHandler<DevolverCreditoRequest, EventoDto>
+{
+    public Task<EventoDto> Handle(DevolverCreditoRequest request, CancellationToken ct) => service.DevolverCreditoAsync(request, ct);
+}
+
+public sealed class ListarVisitantesHandler(EventosService service) : IRequestHandler<ListarVisitantesQuery, IReadOnlyList<VisitanteDto>>
+{
+    public Task<IReadOnlyList<VisitanteDto>> Handle(ListarVisitantesQuery request, CancellationToken ct) =>
+        service.ListarVisitantesAsync(request.Busca, ct);
+}
