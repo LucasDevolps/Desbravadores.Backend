@@ -219,6 +219,7 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Ajuste/Previa")]
+    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Prévia do ajuste individual de um participante do evento rateado (nada é gravado).")]
     [EndpointDescription("participanteId é o membroId ou o visitanteId. Corpo: motivo (1–255), versao (opcional na prévia), itens " +
