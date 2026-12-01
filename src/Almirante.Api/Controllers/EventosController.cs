@@ -194,6 +194,7 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Previa")]
+    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Prévia oficial de uma alteração do evento: o que o PUT faria, sem gravar, com a versão para a confirmação.")]
     [EndpointDescription("Mesmo corpo do PUT /api/Eventos/{id}. A alteração é calculada no banco, dentro de uma transação desfeita, com as mesmas " +
