@@ -262,6 +262,31 @@ imediatamente.
   antigos. Habilitar exige provedor configurado e canal (e-mail) do titular previamente verificado; e-mail cadastrado sem verificação não
   é prova.
 
+## Troca do próprio e-mail (issue #196)
+
+O e-mail é o login, então trocá-lo é uma operação de credencial. O titular troca o próprio endereço sem passar pela Secretaria, com
+confirmação dos dois lados (recomendação da OWASP para contas protegidas só por senha):
+
+| Rota | Efeito |
+| --- | --- |
+| `POST /api/Me/Email/Solicitacao` | Corpo `novoEmail` e `senhaAtualSolicitante`, com X-CSRF-TOKEN. Confirma a senha atual, recusa e-mail igual ao atual (`400`) ou de outro usuário (`409`), limita a 3 solicitações por hora (`429`) e envia um código de 6 dígitos ao e-mail **atual** e outro ao **novo**. `202` com a troca pendente (`emailNovo` mascarado). Uma nova solicitação substitui a pendente. |
+| `GET /api/Me/Email/Solicitacao` | Troca pendente do titular (`emailNovo` mascarado, `solicitadaEmUtc`, `expiraEmUtc`, `tentativasRestantes`) ou `404`. |
+| `POST /api/Me/Email/Confirmacao` | Corpo `codigoEmailAtual` e `codigoEmailNovo`, com X-CSRF-TOKEN. Os dois precisam conferir, em até 15 minutos e com até 5 tentativas (a resposta de erro traz `tentativasRestantes`, sem dizer qual código errou). Sucesso `204`: e-mail trocado, `SecurityVersion` + 1, todas as sessões revogadas (`troca-email`), cookie de refresh removido; o próximo login usa o novo endereço. |
+| `DELETE /api/Me/Email/Solicitacao` | Cancela a troca pendente (`204`) ou `404`. |
+
+- **Envio por interface.** `IEntregaConfirmacaoEmail` (`Disponivel` e `EnviarAsync`) recebe `ConfirmacaoTrocaEmail`, e
+  `ModeloConfirmacaoTrocaEmail` monta assunto e corpo. Enquanto não houver provedor, o registro em `Program.cs` é
+  `EntregaEmailIndisponivel`: a solicitação responde `503`, nada é gravado e o e-mail atual continua valendo (a troca administrativa
+  por `PUT /api/Usuarios/{id}` segue como alternativa). Para habilitar, registre a implementação do provedor no lugar dela. Falha no
+  envio de qualquer um dos dois códigos cancela a solicitação (`entrega-falhou`) e responde `503`.
+- **Códigos.** Gerados com `RandomNumberGenerator`, guardados só como HMAC-SHA256 com sal por solicitação e comparados em tempo
+  constante. Nunca saem pela API, em log ou na auditoria HTTP (rotas `[ConteudoSensivel]`, DTOs com `ToString()` redigido).
+- **Persistência.** `Usuarios_trocas_email` guarda cada solicitação (status `Pendente`, `Concluida`, `Cancelada`, `Expirada` ou
+  `Bloqueada`, com o motivo de encerramento), com índice único filtrado garantindo uma pendente por titular. A troca efetiva é um
+  `UPDATE` em `Usuarios` com contexto de auditoria, então a versão anterior vai para `_usuarios_hist` com IP e responsável.
+- **Invalidação.** A troca é recusada se a conta mudou depois da solicitação (`SecurityVersion` diferente, por exemplo senha trocada),
+  se venceu, se as tentativas acabaram ou se o novo endereço passou a ser de outro usuário (`409`).
+
 ## Proteção de credenciais em logs e auditoria HTTP
 
 - As cinco rotas com senha ou token levam `[ConteudoSensivel]` e `[HttpLogging(RequestProperties | ResponseStatusCode)]`: se o
@@ -279,6 +304,7 @@ grava em `Usuarios_alteracoes_senha` e não inventa responsável: o registro des
 
 ## Dependências e limitações
 
+- Troca do próprio e-mail (#196): pronta, mas responde `503` até um provedor implementar `IEntregaConfirmacaoEmail`.
 - Recuperação autônoma por e-mail: depende de provedor e de canal verificado (fora do escopo; o tipo 4 da auditoria está reservado).
 - O pedido público grava no banco só para contas elegíveis; a resposta é idêntica, mas o tempo de resposta pode variar alguns
   milissegundos entre os casos.

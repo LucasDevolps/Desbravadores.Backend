@@ -105,6 +105,7 @@ public partial class AlmiranteDbContext(DbContextOptions<AlmiranteDbContext> opt
         ConfigurarAutorizacao(modelBuilder);
         ConfigurarSecretaria(modelBuilder);
         ConfigurarTesouraria(modelBuilder);
+        ConfigurarTrocaEmail(modelBuilder);
 
         modelBuilder.Entity<Usuario>(entity =>
         {

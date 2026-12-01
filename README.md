@@ -1201,6 +1201,9 @@ qualquer cargo ativo (inclusive DS) usa o próprio autoatendimento e as própria
 | `GET` | `/api/Me` | `200` dados do próprio usuário (`fotoUrl` em `/api/Me/foto`) |
 | `PUT` | `/api/Me` | `200` com os dados atualizados; `400` campo inválido ou não aceito; `409` CPF de outro usuário; `503` ViaCEP |
 | `GET` / `PUT` / `DELETE` | `/api/Me/foto` | mesma regra e respostas de `/api/Usuarios/{id}/foto` |
+| `POST` | `/api/Me/Email/Solicitacao` | `202` troca pendente; códigos enviados ao e-mail atual e ao novo; `400` senha incorreta ou e-mail igual; `409` e-mail de outro usuário; `429`; `503` sem provedor de e-mail ([detalhes](docs/senhas.md#troca-do-próprio-e-mail-issue-196)) |
+| `GET` / `DELETE` | `/api/Me/Email/Solicitacao` | `200` troca pendente (e-mail mascarado) / `204` cancelada; `404` sem pendente |
+| `POST` | `/api/Me/Email/Confirmacao` | `204` e-mail trocado e sessões revogadas; `400` códigos inválidos, vencidos ou esgotados; `404`; `409` |
 | `GET` | `/api/Me/Eventos` | `200` `{ items }`: eventos de que participa, passados e futuros |
 | `GET` | `/api/Me/Eventos/{id}` | `200` / `404` (inexistente, excluído, alheio ou removido: mesma resposta) |
 | `GET` | `/api/Membros` | `200` `[{ id, nome, cargo, role }]` dos ativos (ADM, DIR, DIRA, SEC, TES) |
