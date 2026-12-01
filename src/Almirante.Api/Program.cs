@@ -107,6 +107,7 @@ builder.Services.AddScoped<LancamentoExclusaoService>();
 builder.Services.AddLocalization();
 builder.Services.AddSingleton(new EventosLockOptions());
 builder.Services.AddScoped<EventosService>();
+builder.Services.AddScoped<RecebimentosService>();
 builder.Services.AddScoped<CargosService>();
 builder.Services.AddScoped<AutorizacaoAdminService>();
 builder.Services.AddScoped<PermissoesService>();

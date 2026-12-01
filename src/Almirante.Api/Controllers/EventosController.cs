@@ -193,6 +193,106 @@ public sealed class EventosController(ISender mediator) : ControllerBase
         return Ok(await mediator.Send(request, cancellationToken));
     }
 
+    [HttpPost("{id:guid}/Previa")]
+    [RequerPermissao(Permissoes.EventosEditar)]
+    [EndpointSummary("Prévia oficial de uma alteração do evento: o que o PUT faria, sem gravar, com a versão para a confirmação.")]
+    [EndpointDescription("Mesmo corpo do PUT /api/Eventos/{id}. A alteração é calculada no banco, dentro de uma transação desfeita, com as mesmas " +
+        "regras e erros do PUT. Devolve versao (a enviar no PUT de confirmação; sem versao no corpo, vale a atual), os indicadores antes, o evento " +
+        "como ficaria e o impacto na cobrança de cada participante (valorAntes, valorDepois, diferenca). Se o evento mudar entre a prévia e a " +
+        "confirmação, o PUT devolve 409 (versão desatualizada).")]
+    [ProducesResponseType<PreviaEventoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Previa(Guid id, [FromBody] PreviaEventoRequest request, CancellationToken cancellationToken)
+    {
+        if (!User.TentarObterUsuarioId(out var usuarioId))
+        {
+            return IdentidadeInvalida();
+        }
+
+        request.Id = id;
+        request.UsuarioResponsavelId = usuarioId;
+        request.IpResponsavel = IpDeOrigem();
+        return Ok(await mediator.Send(request, cancellationToken));
+    }
+
+    [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Ajuste/Previa")]
+    [RequerPermissao(Permissoes.EventosEditar)]
+    [EndpointSummary("Prévia do ajuste individual de um participante do evento rateado (nada é gravado).")]
+    [EndpointDescription("participanteId é o membroId ou o visitanteId. Corpo: motivo (1–255), versao (opcional na prévia), itens " +
+        "[{ itemId, elegivel (padrão true), valorFixado (opcional; nulo segue o rateio) }] e extras [{ id?, titulo, valor }] (adicionais " +
+        "exclusivos; quando informado, substitui a lista do participante). Devolve a composição do participante, o impacto nas cobranças dos " +
+        "demais (só os itens de total fixo redistribuem) e os indicadores do evento. 409: evento sem rateio, versão desatualizada, valores " +
+        "fixados acima do total do item ou item sem elegível para absorver o valor.")]
+    [ProducesResponseType<AjusteParticipanteDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> PreviaAjuste(Guid id, Guid participanteId, [FromBody] AjusteParticipanteRequest request, CancellationToken cancellationToken) =>
+        Ajustar(id, participanteId, request, confirmar: false, cancellationToken);
+
+    [HttpPut("{id:guid}/Participantes/{participanteId:guid}/Ajuste")]
+    [RequerPermissao(Permissoes.EventosEditar)]
+    [EndpointSummary("Confirma o ajuste individual de um participante do evento rateado (auditado).")]
+    [EndpointDescription("Mesmo corpo da prévia, com versao obrigatória (a devolvida pela prévia ou pelo GET). Recalcula só o necessário, " +
+        "grava as parcelas e a cobrança do participante e as dos demais afetados pela redistribuição de itens de total fixo. Um adicional " +
+        "exclusivo soma só na cobrança do participante e não entra no custo do evento. Se a cobrança ficar abaixo do já recebido, o excedente " +
+        "aparece como credito do participante (devolva em POST .../Credito/Devolucao).")]
+    [ProducesResponseType<AjusteParticipanteDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> ConfirmarAjuste(Guid id, Guid participanteId, [FromBody] AjusteParticipanteRequest request, CancellationToken cancellationToken) =>
+        Ajustar(id, participanteId, request, confirmar: true, cancellationToken);
+
+    private async Task<IActionResult> Ajustar(Guid id, Guid participanteId, AjusteParticipanteRequest request, bool confirmar, CancellationToken ct)
+    {
+        if (!User.TentarObterUsuarioId(out var usuarioId))
+        {
+            return IdentidadeInvalida();
+        }
+
+        request.Id = id;
+        request.ParticipanteId = participanteId;
+        request.Confirmar = confirmar;
+        request.UsuarioResponsavelId = usuarioId;
+        request.IpResponsavel = IpDeOrigem();
+        return Ok(await mediator.Send(request, ct));
+    }
+
+    [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Credito/Devolucao")]
+    [RequerPermissao(Permissoes.EventosEditar)]
+    [EndpointSummary("Gera a devolução do crédito do participante (recebido acima do valor atual da cobrança).")]
+    [EndpointDescription("Corpo: motivo (1–255) e versao. Cria uma devolução pendente (Saída) do crédito, ligada à cobrança, como na issue #209; " +
+        "a baixa é feita em POST /api/Lancamentos/{id}/Devolucao e entra no caixa uma única vez. 409: sem crédito, evento sem rateio ou " +
+        "versão desatualizada.")]
+    [ProducesResponseType<EventoDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DevolverCredito(Guid id, Guid participanteId, [FromBody] DevolverCreditoRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!User.TentarObterUsuarioId(out var usuarioId))
+        {
+            return IdentidadeInvalida();
+        }
+
+        request.Id = id;
+        request.ParticipanteId = participanteId;
+        request.UsuarioResponsavelId = usuarioId;
+        return Ok(await mediator.Send(request, cancellationToken));
+    }
+
+    [HttpGet("Visitantes")]
+    [RequerPermissao(Permissoes.EventosConsultar)]
+    [EndpointSummary("Busca visitantes já cadastrados (nome ou CPF) para reaproveitar o cadastro em outro evento.")]
+    [EndpointDescription("Até 50 resultados, ordenados pelo nome. O CPF volta mascarado. Visitante não tem cargo nem login.")]
+    [ProducesResponseType<IReadOnlyList<VisitanteDto>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<VisitanteDto>>> Visitantes([FromQuery] string? busca, CancellationToken cancellationToken) =>
+        Ok(await mediator.Send(new ListarVisitantesQuery(busca), cancellationToken));
+
     private string IpDeOrigem() => HttpContext.IpDeOrigem();
 
     private UnauthorizedObjectResult IdentidadeInvalida() => Unauthorized(new ProblemDetails

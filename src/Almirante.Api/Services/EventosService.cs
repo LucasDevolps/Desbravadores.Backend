@@ -14,7 +14,7 @@ namespace Almirante.Api.Services;
 
 public sealed record EventosLockOptions(int TimeoutMs = 10_000);
 
-public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, ILogger<EventosService> logger, EventosLockOptions lockOptions,
+public sealed partial class EventosService(AlmiranteDbContext db, TimeProvider clock, ILogger<EventosService> logger, EventosLockOptions lockOptions,
     SinalAvisosNotificacoes sinal, DataCivil dataCivil, IStringLocalizer<NotificacoesTextos> textos)
 {
     public static string RecursoDoGrupo(Guid grupoId) => $"evento-grupo:{grupoId:D}";
@@ -83,9 +83,11 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             })
             .ToListAsync(ct);
         var devolucoesPorEvento = devolucoes.ToLookup(d => d.EventoId, d => d.Devolucao);
+        var estados = await CarregarEstadosAsync(linhas.Select(x => x.Evento).ToList(), rastrear: false, ct);
 
         return linhas.Select(x => new EventoParticipanteDto
         {
+            ModalidadeCobranca = x.Evento.ModalidadeCobranca,
             Id = x.Evento.Id,
             Titulo = x.Evento.Titulo,
             Descricao = x.Evento.Descricao,
@@ -96,9 +98,39 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             SeguroObrigatorio = x.Evento.SeguroObrigatorio,
             ItensAdicionais = itensPorEvento[x.Evento.Id].ToList(),
             ValorPorMembro = x.Evento.ValorPorMembro,
-            MinhaCobranca = x.Cobranca,
+            MinhaCobranca = MinhaCobranca(estados[x.Evento.Id], membroId, x.Cobranca),
             MinhasDevolucoes = devolucoesPorEvento[x.Evento.Id].ToList(),
         }).ToList();
+    }
+
+    // Issue #254: o autoatendimento recebe só a própria cobrança: recebido, saldo, crédito, composição por item e recebimentos.
+    private static MinhaCobrancaDto? MinhaCobranca(EstadoEvento estado, Guid membroId, MinhaCobrancaDto? basica)
+    {
+        var participante = estado.Participantes.FirstOrDefault(p => p.MembroId == membroId && p.Ativo);
+        var cobranca = participante is null ? null : estado.CobrancaDe(participante);
+        if (basica is null || cobranca is null)
+        {
+            return basica;
+        }
+
+        var recebido = estado.Recebido(cobranca);
+        var recebimentos = estado.Movimentos.Where(m => m.LancamentoId == cobranca.Id && m.Ativo)
+            .OrderBy(m => m.Data).ThenBy(m => m.RegistradoEmUtc).Select(m => new MeuRecebimentoDto(m.Data, m.Valor)).ToList();
+        if (recebimentos.Count == 0 && cobranca is { DataPagamento: { } data, ValorPago: { } pago })
+        {
+            recebimentos.Add(new MeuRecebimentoDto(data, pago));
+        }
+
+        var composicao = estado.Evento.ModalidadeCobranca == ModalidadeCobrancaEvento.RateioPorItem ? Composicao(estado, participante!) : null;
+        return basica with
+        {
+            Recebido = recebido,
+            Saldo = cobranca.Status == StatusLancamento.Pago && composicao is null ? 0m : RateioRegras.Saldo(cobranca.Valor, recebido),
+            Credito = composicao?.Credito ?? 0m,
+            Itens = composicao?.Parcelas ?? [],
+            Extras = composicao?.Extras ?? [],
+            Recebimentos = recebimentos,
+        };
     }
 
     private async Task<IReadOnlyList<EventoDto>> MontarDtosAsync(IReadOnlyList<Evento> eventos, CancellationToken ct)
@@ -113,19 +145,20 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             .Where(m => m.Ativo && ids.Contains(m.EventoId))
             .ToListAsync(ct);
         var lancamentos = await db.Lancamentos.AsNoTracking()
-            .Where(l => l.Ativo && l.EventoId != null && ids.Contains(l.EventoId.Value) && l.MembroId != null)
+            .Where(l => l.Ativo && l.EventoId != null && ids.Contains(l.EventoId.Value) && (l.MembroId != null || l.VisitanteId != null))
             .ToListAsync(ct);
 
         var itensPorEvento = await ItensPorEventoAsync(ids, ct);
 
         var participantesPorEvento = participantes.ToLookup(p => p.EventoId);
         var lancamentosPorEvento = lancamentos.ToLookup(l => l.EventoId!.Value);
-        return eventos.Select(e => EventoMapping.ToDto(e,
-            participantesPorEvento[e.Id].Select(p => p.MembroId),
+        var estados = await CarregarEstadosAsync(eventos, rastrear: false, ct);
+        return eventos.Select(e => ComporDto(EventoMapping.ToDto(e,
+            participantesPorEvento[e.Id].Where(p => p.MembroId is not null).Select(p => p.MembroId!.Value),
             lancamentosPorEvento[e.Id].Where(l => l.LancamentoOrigemId == null).Select(EventoMapping.ToLancamentoDto),
             lancamentosPorEvento[e.Id].Where(l => l.LancamentoOrigemId != null).Select(EventoMapping.ToDevolucaoDto),
             EventoMapping.Isencoes(participantesPorEvento[e.Id]),
-            itensPorEvento[e.Id])).ToList();
+            itensPorEvento[e.Id]), estados[e.Id])).ToList();
     }
 
     private async Task<ILookup<Guid, EventoItemAdicionalDto>> ItensPorEventoAsync(IReadOnlyCollection<Guid> eventoIds, CancellationToken ct)
@@ -140,6 +173,11 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
 
     public async Task<RegistrarEventoResult> RegistrarAsync(RegistrarEventoRequest request, CancellationToken ct)
     {
+        if (request.Custos is not null)
+        {
+            return await RegistrarRateioAsync(request, ct);
+        }
+
         var conteudo = EventoRegras.Normalizar(request);
         var chave = EventoRegras.NormalizarIdempotencyKey(request.IdempotencyKey)!;
         var hash = EventoRegras.Hash(conteudo, request.EventoReferenciaId);
@@ -236,7 +274,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                 await SalvarAsync(ct);
 
                 var dto = EventoMapping.ToDto(evento,
-                    participantes.Select(p => p.MembroId),
+                    participantes.Select(p => p.MembroId!.Value),
                     lancamentos.Select(EventoMapping.ToLancamentoDto),
                     itens: itens.Select(EventoMapping.ToItemDto));
 
@@ -325,9 +363,12 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         }
     }
 
-    public async Task<EventoDto> UpdateAsync(UpdateEventoRequest request, CancellationToken ct)
+    public Task<EventoDto> UpdateAsync(UpdateEventoRequest request, CancellationToken ct) => UpdateCoreAsync(request, simular: false, ct);
+
+    private async Task<EventoDto> UpdateCoreAsync(UpdateEventoRequest request, bool simular, CancellationToken ct)
     {
-        var conteudo = EventoRegras.Normalizar(request);
+        var rateio = request.Custos is not null;
+        var conteudo = rateio ? null! : EventoRegras.Normalizar(request);
         EventoRegras.TentarLerVersao(request.Versao, out var versao);
         var id = request.Id;
         var motivo = string.IsNullOrWhiteSpace(request.Motivo) ? null : request.Motivo.Trim();
@@ -342,6 +383,19 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
 
                 await TravarGrupoDoEventoAsync(id, ct);
                 await TravarCadastroAsync(id, versao, request.UsuarioResponsavelId, agora, ct);
+                var modalidade = await db.Eventos.AsNoTracking().Where(e => e.Id == id).Select(e => e.ModalidadeCobranca).SingleAsync(ct);
+                if (rateio != (modalidade == ModalidadeCobrancaEvento.RateioPorItem))
+                {
+                    throw ApiProblemException.Conflict("Modalidade de cobrança diferente.", rateio
+                        ? "Este evento usa o valor por membro (modelo anterior) e não é convertido para rateio por item: envie transporte, alimentacao e seguroObrigatorio sem custos."
+                        : "Este evento é rateado por item: envie custos (com o id de cada item) em vez de transporte, alimentacao, seguroObrigatorio e itensAdicionais.");
+                }
+
+                if (rateio)
+                {
+                    return await AtualizarRateioAsync(sessao, await db.Eventos.SingleAsync(e => e.Id == id, ct), request, ct);
+                }
+
                 var evento = await db.Eventos.Include(e => e.Membros.Where(m => m.Ativo)).SingleAsync(e => e.Id == id, ct);
                 var participantes = evento.Membros.ToList();
                 var itensAtuais = await db.EventosItensAdicionais.Where(i => i.EventoId == id && i.Ativo).OrderBy(i => i.Ordem).ToListAsync(ct);
@@ -357,9 +411,9 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                 var devolucoes = lancamentos.Where(l => l.LancamentoOrigemId != null).ToList();
                 var pagos = cobrancas.Where(l => l.Status == StatusLancamento.Pago).ToList();
 
-                var atuais = participantes.Select(p => p.MembroId).ToHashSet();
+                var atuais = participantes.Select(p => p.MembroId!.Value).ToHashSet();
                 var novos = conteudo.Membros.ToHashSet();
-                var removidos = participantes.Where(p => !novos.Contains(p.MembroId)).ToList();
+                var removidos = participantes.Where(p => !novos.Contains(p.MembroId!.Value)).ToList();
                 var adicionados = conteudo.Membros.Where(m => !atuais.Contains(m)).ToList();
 
                 var dataMudou = conteudo.DataEvento != evento.DataEvento;
@@ -437,7 +491,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                     db.EventosItensAdicionais.AddRange(itensVigentes);
                 }
 
-                var removidosIds = removidos.Select(r => r.MembroId).ToHashSet();
+                var removidosIds = removidos.Select(r => r.MembroId!.Value).ToHashSet();
                 var descricao = EventoRegras.DescricaoLancamento(conteudo.Titulo, conteudo.DataEvento);
                 foreach (var lancamento in cobrancas)
                 {
@@ -499,9 +553,9 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                 {
                     // Evento que passa a ter valor: quem participava sem cobrança ganha o lançamento pendente agora.
                     var comCobranca = cobrancas.Where(l => l.Ativo && l.MembroId is not null).Select(l => l.MembroId!.Value).ToHashSet();
-                    foreach (var participante in mantidos.Where(p => !p.Isento && !comCobranca.Contains(p.MembroId)))
+                    foreach (var participante in mantidos.Where(p => !p.Isento && !comCobranca.Contains(p.MembroId!.Value)))
                     {
-                        var lancamento = NovoLancamento(evento, participante.MembroId, agora);
+                        var lancamento = NovoLancamento(evento, participante.MembroId!.Value, agora);
                         novosLancamentos.Add(lancamento);
                         db.Lancamentos.Add(lancamento);
                         participante.LancamentoId = lancamento.Id;
@@ -539,14 +593,14 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
 
                 var ativos = cobrancas.Where(l => l.Ativo).Concat(novosLancamentos).ToList();
                 return EventoMapping.ToDto(evento,
-                    mantidos.Select(p => p.MembroId).Concat(adicionados),
+                    mantidos.Select(p => p.MembroId!.Value).Concat(adicionados),
                     ativos.Select(EventoMapping.ToLancamentoDto),
                     devolucoes.Concat(novasDevolucoes).Select(EventoMapping.ToDevolucaoDto),
                     EventoMapping.Isencoes(mantidos),
                     itensVigentes.Select(EventoMapping.ToItemDto));
-            }, ct);
+            }, ct, simular);
 
-            if (notificou)
+            if (notificou && !simular)
             {
                 sinal.Sinalizar();
             }
@@ -557,7 +611,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         {
             db.ChangeTracker.Clear();
             var grupoId = await db.Eventos.AsNoTracking().Where(e => e.Id == id).Select(e => e.EventoGrupoId).SingleOrDefaultAsync(ct);
-            await ExigirSemConflitoNoGrupoAsync(grupoId, conteudo.Membros, id, ct);
+            await ExigirSemConflitoNoGrupoAsync(grupoId, rateio ? request.Membros ?? [] : conteudo.Membros, id, ct);
             throw ConflitoInesperado();
         }
     }
@@ -570,7 +624,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             return;
         }
 
-        var removidosIds = removidos.Select(r => r.MembroId).ToHashSet();
+        var removidosIds = removidos.Select(r => r.MembroId!.Value).ToHashSet();
         var bloqueados = pagos
             .Where(p => p.MembroId is { } m && removidosIds.Contains(m)
                 && !DevolucaoRegras.EstornoConcluido(p, devolucoes.Where(d => d.LancamentoOrigemId == p.Id).ToList()))
@@ -614,7 +668,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
     private void AdicionarDevolucoes(IReadOnlyCollection<Lancamento> devolucoes, string tituloEvento, DateTime agora)
     {
         db.Lancamentos.AddRange(devolucoes);
-        db.Notificacoes.AddRange(devolucoes.Select(d => NotificacoesFabrica.DevolucaoEvento(textos, d, tituloEvento, agora)));
+        db.Notificacoes.AddRange(devolucoes.Where(d => d.MembroId is not null).Select(d => NotificacoesFabrica.DevolucaoEvento(textos, d, tituloEvento, agora)));
     }
 
     public async Task<EventoDto> EstornarParticipanteAsync(EstornarParticipanteRequest request, CancellationToken ct)
@@ -631,6 +685,11 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
             await TravarCadastroAsync(id, versao, request.UsuarioResponsavelId, agora, ct);
 
             var evento = await db.Eventos.AsNoTracking().SingleAsync(e => e.Id == id, ct);
+            if (evento.ModalidadeCobranca == ModalidadeCobrancaEvento.RateioPorItem)
+            {
+                return await EstornarRateioAsync(evento, request, motivo, agora, ct);
+            }
+
             var lancamentos = await db.Lancamentos.Where(l => l.EventoId == id && l.Ativo && l.MembroId == membroId).ToListAsync(ct);
             if (lancamentos.Count == 0 &&
                 !await db.EventosMembros.AsNoTracking().AnyAsync(m => m.EventoId == id && m.MembroId == membroId && m.Ativo, ct))
@@ -716,8 +775,14 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                 .Where(l => l.EventoId == id && l.Ativo && l.LancamentoOrigemId == null && l.Status == StatusLancamento.Pago).ToListAsync(ct);
             var devolucoes = await db.Lancamentos.AsNoTracking()
                 .Where(l => l.EventoId == id && l.Ativo && l.LancamentoOrigemId != null).ToListAsync(ct);
-            if (devolucoes.Any(d => d.Status != StatusLancamento.Pago) ||
-                pagos.Any(p => DevolucaoRegras.TemValorRetido(p, devolucoes.Where(d => d.LancamentoOrigemId == p.Id))))
+            // Evento rateado (issue #252): o recebido de cada cobrança, pago ou parcial, precisa ter sido devolvido por inteiro.
+            var recebidoRateio = await db.MovimentacoesCaixa.AsNoTracking()
+                .Where(m => m.Ativo && m.Lancamento!.Ativo && m.Lancamento.EventoId == id && m.Lancamento.LancamentoOrigemId == null
+                    && m.Lancamento.TipoFluxo == TipoFluxoLancamento.Entrada && m.Origem == OrigemMovimentacao.Recebimento)
+                .SumAsync(m => (decimal?)m.Valor, ct) ?? 0m;
+            var rateado = await db.Eventos.AsNoTracking().AnyAsync(e => e.Id == id && e.ModalidadeCobranca == ModalidadeCobrancaEvento.RateioPorItem, ct);
+            if (devolucoes.Any(d => d.Status != StatusLancamento.Pago) || (rateado && recebidoRateio > devolucoes.Sum(d => d.Valor)) ||
+                (!rateado && pagos.Any(p => DevolucaoRegras.TemValorRetido(p, devolucoes.Where(d => d.LancamentoOrigemId == p.Id)))))
             {
                 throw ApiProblemException.Conflict("Evento com valor retido.",
                     "O cadastro não pode ser excluído enquanto algum pagamento não tiver sido totalmente estornado (devoluções geradas e baixadas). " +
@@ -737,7 +802,7 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
                 $"UPDATE dbo.evento_membros SET Ativo = 0, DesativadoEmUtc = {agora} WHERE EventoId = {id} AND Ativo = 1", ct);
             // Pagamentos e devoluções baixadas ficam ativos: são o histórico do caixa (entrada e saída que de fato aconteceram).
             await db.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE dbo.Lancamentos SET Ativo = 0, DataAtualizacao = {agora}, AtualizadoPorUsuarioId = {request.UsuarioResponsavelId} WHERE EventoId = {id} AND Ativo = 1 AND Status <> {(int)StatusLancamento.Pago}", ct);
+                $"UPDATE dbo.Lancamentos SET Ativo = 0, DataAtualizacao = {agora}, AtualizadoPorUsuarioId = {request.UsuarioResponsavelId} WHERE EventoId = {id} AND Ativo = 1 AND Status <> {(int)StatusLancamento.Pago} AND NOT EXISTS (SELECT 1 FROM dbo.movimentacoes_caixa m WHERE m.LancamentoId = dbo.Lancamentos.Id AND m.Ativo = 1)", ct);
 
             logger.LogInformation("Evento {EventoId} excluído logicamente por {UsuarioId}.", id, request.UsuarioResponsavelId);
             return true;
@@ -818,9 +883,9 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         }
 
         var conflitos = await db.EventosMembros.AsNoTracking()
-            .Where(m => m.Ativo && m.EventoGrupoId == grupoId && membros.Contains(m.MembroId)
+            .Where(m => m.Ativo && m.EventoGrupoId == grupoId && m.MembroId != null && membros.Contains(m.MembroId.Value)
                 && (ignorarEventoId == null || m.EventoId != ignorarEventoId))
-            .Select(m => m.MembroId).Distinct().ToListAsync(ct);
+            .Select(m => m.MembroId!.Value).Distinct().ToListAsync(ct);
         if (conflitos.Count > 0)
         {
             conflitos.Sort();
@@ -901,14 +966,14 @@ public sealed class EventosService(AlmiranteDbContext db, TimeProvider clock, IL
         }
     }
 
-    private Task<T> ExecutarAsync<T>(Func<SessaoAuditoria, Task<T>> trabalho, CancellationToken ct)
+    private Task<T> ExecutarAsync<T>(Func<SessaoAuditoria, Task<T>> trabalho, CancellationToken ct, bool simular = false)
     {
         if (!db.Database.IsRelational())
         {
             throw new NotSupportedException("Eventos exigem SQL Server (transação, rowversion, trigger e SESSION_CONTEXT).");
         }
 
-        return SessaoAuditoria.ExecutarEmTransacaoAsync(db, logger, trabalho, ct);
+        return simular ? SimularEmTransacaoAsync(trabalho, ct) : SessaoAuditoria.ExecutarEmTransacaoAsync(db, logger, trabalho, ct);
     }
 
     private static ApiProblemException ConflitoInesperado() => ApiProblemException.Conflict("Conflito de concorrência.",
@@ -923,14 +988,14 @@ internal static class EventoMapping
     public static EventoItemAdicionalDto ToItemDto(EventoItemAdicional i) => new(i.Titulo, i.Valor);
 
     public static EventoLancamentoDto ToLancamentoDto(Lancamento l) =>
-        new(l.Id, l.MembroId!.Value, l.Valor, l.Status, l.ValorPago, l.ValorAjustado);
+        new(l.Id, l.MembroId, l.Valor, l.Status, l.ValorPago, l.ValorAjustado, l.VisitanteId);
 
     public static IEnumerable<EventoIsencaoDto> Isencoes(IEnumerable<EventoMembro> participantes) => participantes
         .Where(p => p.Isento)
-        .Select(p => new EventoIsencaoDto(p.MembroId, p.IsencaoLancamentoId!.Value, p.IsencaoMotivo!, p.IsentoPorUsuarioId!.Value,
+        .Select(p => new EventoIsencaoDto(p.MembroId!.Value, p.IsencaoLancamentoId!.Value, p.IsencaoMotivo!, p.IsentoPorUsuarioId!.Value,
             p.IsentoEmUtc!.Value));
 
-    public static EventoDevolucaoDto ToDevolucaoDto(Lancamento d) => new(d.Id, d.MembroId!.Value, d.LancamentoOrigemId!.Value, d.Valor,
+    public static EventoDevolucaoDto ToDevolucaoDto(Lancamento d) => new(d.Id, d.MembroId ?? d.VisitanteId, d.LancamentoOrigemId!.Value, d.Valor,
         d.Vencimento, d.Status, d.ValorPago, d.DataPagamento, d.DevolucaoMotivo, d.DevolucaoJustificativa);
 
     public static EventoDto ToDto(Evento e, IEnumerable<Guid> membros, IEnumerable<EventoLancamentoDto> lancamentos,
@@ -968,6 +1033,7 @@ internal static class EventoMapping
             Lancamentos = listaLancamentos,
             Devolucoes = listaDevolucoes,
             Isencoes = (isencoes ?? []).OrderBy(i => i.MembroId).ToList(),
+            ModalidadeCobranca = e.ModalidadeCobranca,
         };
     }
 }

@@ -35,6 +35,19 @@ public sealed record EventoNormalizado(
 
 public sealed record EventoTotais(decimal Estimado, decimal Pago, decimal AReceber, decimal Devolvido);
 
+public sealed record CustoNormalizado(Guid? Id, string Titulo, ModalidadeItemCusto Modalidade, decimal Valor);
+
+public sealed record VisitanteNormalizado(Guid? Id, string? Nome, string? Cpf, string? Telefone, string? Email);
+
+public sealed record RateioNormalizado(
+    string Titulo,
+    string? Descricao,
+    DateOnly DataEvento,
+    string Local,
+    IReadOnlyList<CustoNormalizado> Custos,
+    IReadOnlyList<Guid> Membros,
+    IReadOnlyList<VisitanteNormalizado> Visitantes);
+
 public static class EventoRegras
 {
     public const decimal ValorMaximo = 9_999_999_999_999_999.99m;
@@ -93,6 +106,38 @@ public static class EventoRegras
             request.Membros!.OrderBy(m => m).ToArray(),
             (request.ItensAdicionais ?? []).Select(i => new EventoItemNormalizado(NormalizarTitulo(i.Titulo), i.Valor!.Value)).ToArray(),
             request.ItensAdicionais is not null);
+    }
+
+    public static RateioNormalizado NormalizarRateio(EventoConteudoRequest request) => new(
+        NormalizarTitulo(request.Titulo),
+        NormalizarDescricao(request.Descricao),
+        request.DataEvento!.Value,
+        NormalizarLocal(request.Local),
+        request.Custos!.Select(c => new CustoNormalizado(c.Id, NormalizarTitulo(c.Titulo), c.Modalidade!.Value, c.Valor!.Value)).ToArray(),
+        (request.Membros ?? []).Distinct().OrderBy(m => m).ToArray(),
+        (request.Visitantes ?? []).Select(NormalizarVisitante).ToArray());
+
+    public static VisitanteNormalizado NormalizarVisitante(VisitanteRequest v) => new(
+        v.Id,
+        v.Nome is null ? null : NormalizarTitulo(v.Nome),
+        UsuariosService.NormalizarCpf(v.Cpf),
+        string.IsNullOrWhiteSpace(v.Telefone) ? null : UsuariosService.NormalizarTelefone(v.Telefone),
+        string.IsNullOrWhiteSpace(v.Email) ? null : v.Email.Trim().ToLowerInvariant());
+
+    public static string HashRateio(RateioNormalizado e, Guid? eventoReferenciaId)
+    {
+        var canonical = string.Join('|',
+            "evento.rateio.v1",
+            JsonSerializer.Serialize(e.Titulo),
+            JsonSerializer.Serialize(e.Descricao),
+            e.DataEvento.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            JsonSerializer.Serialize(e.Local),
+            eventoReferenciaId?.ToString("D") ?? "-",
+            string.Join(',', e.Membros.Select(m => m.ToString("D"))),
+            string.Join(',', e.Custos.Select(c => JsonSerializer.Serialize(c.Titulo) + "=" + (int)c.Modalidade + ":" +
+                c.Valor.ToString("F2", CultureInfo.InvariantCulture))),
+            string.Join(',', e.Visitantes.Select(v => v.Id?.ToString("D") ?? JsonSerializer.Serialize(new[] { v.Nome, v.Cpf, v.Telefone, v.Email }))));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
     }
 
     public static bool MesmaComposicaoDeValores(IEnumerable<EventoItemNormalizado> a, IEnumerable<EventoItemNormalizado> b) =>

@@ -6,8 +6,9 @@ public sealed class EventoMembro
     public Guid EventoId { get; set; }
     public Evento? Evento { get; set; }
     public Guid EventoGrupoId { get; set; }
-    public Guid MembroId { get; set; }
-    /// <summary>Cobrança ativa do participante; nula quando o cadastro não tem valor a pagar (valor por membro zero).</summary>
+    // Exatamente um entre MembroId e VisitanteId (visitante só em evento rateado, issue #251).
+    public Guid? MembroId { get; set; }
+    public Guid? VisitanteId { get; set; }
     public Guid? LancamentoId { get; set; }
     public bool Isento { get; set; }
     public Guid? IsencaoLancamentoId { get; set; }

@@ -1188,6 +1188,86 @@ lançamento: duas mensalidades em aberto do mesmo membro contam duas. A mensalid
 entram, e o valor é zero sem mensalidades em aberto. Mensalidades de membros desativados continuam contando enquanto o
 lançamento estiver ativo.
 
+### Rateio por item, recebimentos e caixa por movimentação (issues #250 a #254)
+
+**Rateio por item (#250).** `POST /api/Eventos` com `custos` cria um evento rateado (`modalidadeCobranca: "RateioPorItem"`). Nesse modo
+`transporte`, `alimentacao`, `seguroObrigatorio` e `itensAdicionais` ficam de fora, e cada custo vira um item com identidade estável (`id`):
+
+```json
+{
+  "titulo": "Acampamento", "dataEvento": "2026-12-20", "local": "Sítio",
+  "membros": ["<membroId>", "..."],
+  "visitantes": [{ "nome": "Ana Visitante", "cpf": "12345678909" }],
+  "custos": [
+    { "titulo": "Transporte", "modalidade": "TotalFixo", "valor": 1000.00 },
+    { "titulo": "Alimentação", "modalidade": "TotalFixo", "valor": 1000.00 },
+    { "titulo": "Seguro", "modalidade": "PorParticipante", "valor": 5.00 }
+  ]
+}
+```
+
+- `TotalFixo` divide o valor entre os elegíveis e preserva os valores fixados individualmente. Os centavos que sobram vão, um a um, para
+  os primeiros participantes em ordem crescente de id (membroId ou visitanteId). Exemplo: R$ 1.000 entre nove dá 8 × 111,11 + 1 × 111,12.
+- `PorParticipante` cobra o valor de cada elegível.
+- Cada participante tem uma parcela por item (`evento_parcelas`: elegibilidade, valor fixado e valor vigente) e uma única cobrança, que
+  soma as parcelas e os adicionais dele.
+- O PUT recebe `custos` com o `id` de cada item que continua. Item sem `id` é novo; item que não vier é removido (recusado se tiver
+  despesa vinculada).
+- `POST /api/Eventos/{id}/Previa` recebe o mesmo corpo do PUT. Ela executa a alteração no banco, desfaz a transação e devolve `versao`,
+  os indicadores de antes, o evento como ficaria e o impacto em cada cobrança. A confirmação é o PUT com essa versão; se o evento mudou
+  nesse meio-tempo, o PUT dá 409.
+- `409 EVENTO_ITEM_SEM_ELEGIVEIS`: item de total fixo sem elegível para absorver o valor.
+- `409 EVENTO_ITEM_FIXADOS_EXCEDEM_TOTAL`: os valores fixados passam do total do item.
+- Eventos anteriores (`PorMembro`) seguem como estavam e não são convertidos.
+
+**Ajuste individual, adicionais e visitantes (#251).**
+
+- `POST .../Participantes/{participanteId}/Ajuste/Previa` mostra o ajuste sem gravar; `PUT .../Ajuste` (com `versao`) confirma.
+  O `participanteId` é o membroId ou o visitanteId.
+- Corpo: `motivo`, `itens: [{ itemId, elegivel, valorFixado }]` e `extras: [{ id?, titulo, valor }]`, que substitui os adicionais do
+  participante.
+- Só a redistribuição de itens de total fixo alcança os demais. O adicional exclusivo soma só na cobrança do participante e não entra no
+  custo do evento.
+- Exemplo: Ana com transporte zerado, alimentação de R$ 100 e inscrição de R$ 50 deve R$ 150. O custo do evento continua R$ 2.000 e a
+  cobrança total passa a R$ 2.050.
+- Visitante não tem cargo nem login. O CPF reaproveita o cadastro: um visitante já cadastrado ou, se o CPF for de um membro ativo, o
+  próprio membro. `GET /api/Eventos/Visitantes?busca=` lista os cadastros com o CPF mascarado.
+- Se a cobrança cair abaixo do já recebido, o excedente aparece como `credito`. `POST .../Credito/Devolucao` gera a devolução, no fluxo
+  da #209.
+
+**Recebimentos sucessivos (#252).**
+
+- `POST /api/Lancamentos/{id}/Recebimentos` exige o header `Idempotency-Key` e recebe `{ data, valor, itens?: [{ itemId | extraId, valor }] }`.
+- Vale para cobranças de Entrada avulsas e de evento rateado. Sem `itens`, o valor preenche os itens na ordem.
+- A cobrança fica Pendente ou Atrasada até quitar; ao quitar, passa a Pago com `dataPagamento` na data da quitação.
+- Reenvio com a mesma chave dá 200 e não duplica o caixa. A mesma chave com outros dados dá 409.
+- `GET .../Recebimentos` traz o histórico (inclusive os estornados), o saldo, o crédito e a situação de cada item (`EmAberto`, `Parcial`
+  ou `Quitado`).
+- `POST .../Recebimentos/{recebimentoId}/Estorno` corrige um lançamento errado e mantém o histórico.
+- A migração copia uma única vez cada pagamento que tem data e valor para `movimentacoes_caixa`. O "Pago" antigo sem dados continua sem
+  movimentação e aparece com `pagamentoSemDados: true`.
+
+**Despesas de fornecedores (#253).**
+
+- `POST /api/Lancamentos/Registrar` com `tipoFluxo: "Saída"` aceita `favorecido` (sem cadastro de membro), `eventoId` e `eventoItemId`.
+- Também aceita `pagamento: { dataPagamento, valorPago }`, para uma conta já paga no cadastro.
+- A baixa usa o `POST /api/Lancamentos/{id}/Pagamento` atual. Com `Idempotency-Key`, o reenvio não repete a saída.
+- No evento, cada custo mostra três valores: o previsto (`custo`), o compromisso assumido (`compromissado`) e o que já foi pago (`pago`).
+  As cobranças dos participantes não mudam.
+
+**Caixa por movimentação (#254).** Tesouraria e Dashboard somam as movimentações ativas, cada uma na sua data efetiva: o primeiro Pix
+entra no mês em que foi recebido. Lançamentos sem nenhuma movimentação (anteriores à migração) continuam contando pelo pagamento
+gravado neles, então cada valor entra uma única vez e os totais históricos são os mesmos antes e depois da migração. Os contratos
+ganharam estes campos:
+
+- `GET /api/Tesouraria/Resumo`: `saldoAReceber` e `saldoAPagar`.
+- `EventoDto.indicadores`: `custo`, `totalCobrado`, `recebido`, `saldoAReceber`, `devolvido`, `aguardandoDevolucao`,
+  `despesasCompromissadas`, `despesasPagas` e `saldoAPagar`, além de `custos`, `participantes` e `despesas`.
+- `GET /api/Me/Eventos`: `minhaCobranca` passa a ter `recebido`, `saldo`, `credito`, `itens`, `extras` e `recebimentos`, só do próprio
+  participante.
+
+Com custo de R$ 2.000, cobrança de R$ 2.050 e um primeiro Pix de R$ 50, o saldo a receber é R$ 2.000.
+
 ## Perfis e autoatendimento (issue #127)
 
 Cada cargo acessa só o que corresponde à sua responsabilidade; a matriz completa por endpoint, a hierarquia de cargos

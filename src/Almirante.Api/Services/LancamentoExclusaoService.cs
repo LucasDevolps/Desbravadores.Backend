@@ -26,6 +26,11 @@ public sealed class LancamentoExclusaoService(AlmiranteDbContext db, TimeProvide
                 throw LancamentosService.LancamentoDeEventoConflito();
             }
 
+            if (await db.Eventos.AsNoTracking().AnyAsync(e => e.Id == vinculo.EventoId && e.ModalidadeCobranca == ModalidadeCobrancaEvento.RateioPorItem, ct))
+            {
+                throw LancamentosService.CobrancaRateadaConflito();
+            }
+
             return await IsentarAsync(request, vinculo.EventoId, ct);
         }
 
