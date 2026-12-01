@@ -124,7 +124,6 @@ public sealed class LancamentosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Pagamento")]
-    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.PagamentosRegistrar)]
     [EndpointSummary("Registra o pagamento efetivo de um lançamento.")]
     [EndpointDescription("Corpo: dataPagamento (yyyy-MM-dd, até hoje no fuso do clube) e valorPago (> 0, 2 casas, no máximo o valor do lançamento). " +

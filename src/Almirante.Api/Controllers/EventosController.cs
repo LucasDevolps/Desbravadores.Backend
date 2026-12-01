@@ -194,7 +194,6 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Previa")]
-    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Prévia oficial de uma alteração do evento: o que o PUT faria, sem gravar, com a versão para a confirmação.")]
     [EndpointDescription("Mesmo corpo do PUT /api/Eventos/{id}. A alteração é calculada no banco, dentro de uma transação desfeita, com as mesmas " +
@@ -219,7 +218,6 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Ajuste/Previa")]
-    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Prévia do ajuste individual de um participante do evento rateado (nada é gravado).")]
     [EndpointDescription("participanteId é o membroId ou o visitanteId. Corpo: motivo (1–255), versao (opcional na prévia), itens " +
@@ -264,7 +262,6 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Credito/Devolucao")]
-    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Gera a devolução do crédito do participante (recebido acima do valor atual da cobrança).")]
     [EndpointDescription("Corpo: motivo (1–255) e versao. Cria uma devolução pendente (Saída) do crédito, ligada à cobrança, como na issue #209; " +
