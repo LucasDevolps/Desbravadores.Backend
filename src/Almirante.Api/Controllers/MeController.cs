@@ -5,24 +5,102 @@ using Almirante.Api.Security;
 using Almirante.Api.Services;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace Almirante.Api.Controllers;
 
-/// <summary>
-/// Autoatendimento: dados, foto e eventos do usuário do token (qualquer cargo ativo, inclusive desbravadores). Não há id de usuário
-/// na rota nem no corpo; nada aqui dá acesso a outro usuário nem a operações administrativas.
-/// </summary>
 [ApiController]
 [Route("api/Me")]
 [Authorize(Policy = Policies.Autoatendimento)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [ProducesResponseType(StatusCodes.Status401Unauthorized)]
 public sealed class MeController(ISender mediator, LimitadorEnvioFotos limitador, IOptions<MediaOptions> media, ILogger<MeController> logger,
-    AutorizacaoAdminService autorizacao)
+    AutorizacaoAdminService autorizacao, LimitadorTentativasSenha limitadorSenha)
     : FotoUsuarioControllerBase(mediator, limitador, media, logger)
 {
+    private const string RefreshCookie = "__Host-almirante-refresh";
+
+    [HttpGet("Email/Solicitacao")]
+    [EndpointSummary("Consulta a própria troca de e-mail pendente (issue #196).")]
+    [EndpointDescription("emailNovo mascarado, solicitadaEmUtc, expiraEmUtc e tentativasRestantes. 404 sem troca pendente (ou vencida). Os " +
+        "códigos nunca saem pela API.")]
+    [ProducesResponseType<TrocaEmailPendenteDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TrocaEmailPendenteDto>> ObterTrocaEmail(CancellationToken cancellationToken) =>
+        await Mediator.Send(new ObterTrocaEmailQuery(User.UsuarioId()), cancellationToken) is { } dto
+            ? Ok(dto)
+            : NotFound(new ProblemDetails { Title = "Nenhuma troca de e-mail pendente.", Status = StatusCodes.Status404NotFound });
+
+    [HttpPost("Email/Solicitacao"), ValidateAntiForgeryToken]
+    [ConteudoSensivel, HttpLogging(ConteudoSensivelAttribute.CamposRegistraveis)]
+    [EndpointSummary("Solicita a troca do próprio e-mail de login, confirmando a senha atual (issue #196).")]
+    [EndpointDescription("Corpo: novoEmail e senhaAtualSolicitante. Exige sessão ativa e X-CSRF-TOKEN. Envia um código de 6 dígitos ao e-mail " +
+        "atual e outro ao novo; a troca só vale depois de confirmar os dois em POST /api/Me/Email/Confirmacao, em até 15 minutos e com até 5 " +
+        "tentativas. Uma nova solicitação substitui a pendente; no máximo 3 por hora. 202 com a troca pendente (emailNovo mascarado). 400 " +
+        "dados inválidos, senha atual incorreta ou e-mail igual ao atual; 409 e-mail de outro usuário; 429 excesso de tentativas; 503 entrega " +
+        "de e-mail indisponível (nada é criado e o e-mail atual continua valendo).")]
+    [ProducesResponseType<TrocaEmailPendenteDto>(StatusCodes.Status202Accepted)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> SolicitarTrocaEmail([FromBody] SolicitarTrocaEmailRequest request, CancellationToken cancellationToken)
+    {
+        if (LimiteDeTentativas() is { } recusa)
+        {
+            return recusa;
+        }
+
+        request.Contexto = Contexto();
+        return Accepted(await Mediator.Send(request, cancellationToken));
+    }
+
+    [HttpPost("Email/Confirmacao"), ValidateAntiForgeryToken]
+    [ConteudoSensivel, HttpLogging(ConteudoSensivelAttribute.CamposRegistraveis)]
+    [EndpointSummary("Confirma a troca do próprio e-mail com os códigos enviados aos dois endereços (issue #196).")]
+    [EndpointDescription("Corpo: codigoEmailAtual e codigoEmailNovo (6 dígitos cada). Exige sessão ativa e X-CSRF-TOKEN. Sucesso: 204; o e-mail " +
+        "de login passa a ser o novo (troca auditada em _usuarios_hist), todas as sessões são revogadas, o cookie de refresh é removido e o " +
+        "próximo login usa o novo endereço. 400 códigos inválidos (com tentativasRestantes), troca vencida, tentativas esgotadas ou conta " +
+        "alterada depois da solicitação; 404 sem troca pendente; 409 o novo e-mail passou a ser de outro usuário; 429 excesso de tentativas.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> ConfirmarTrocaEmail([FromBody] ConfirmarTrocaEmailRequest request, CancellationToken cancellationToken)
+    {
+        if (LimiteDeTentativas() is { } recusa)
+        {
+            return recusa;
+        }
+
+        request.Contexto = Contexto();
+        await Mediator.Send(request, cancellationToken);
+        Response.Cookies.Delete(RefreshCookie, new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Strict, Path = "/" });
+        return NoContent();
+    }
+
+    [HttpDelete("Email/Solicitacao")]
+    [EndpointSummary("Cancela a própria troca de e-mail pendente (issue #196).")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> CancelarTrocaEmail(CancellationToken cancellationToken) =>
+        await Mediator.Send(new CancelarTrocaEmailRequest(User.UsuarioId()), cancellationToken)
+            ? NoContent()
+            : NotFound(new ProblemDetails { Title = "Nenhuma troca de e-mail pendente.", Status = StatusCodes.Status404NotFound });
+
+    private ContextoSolicitanteSenha Contexto() =>
+        new(User.UsuarioId(), User.SessaoId(), HttpContext.IpDeOrigem(), HttpContext.TraceIdSeguro());
+
+    private IActionResult? LimiteDeTentativas()
+    {
+        using var tentativa = limitadorSenha.RegistrarTentativa(User.UsuarioId(), HttpContext.IpDeOrigem());
+        return tentativa.IsAcquired
+            ? null
+            : RespostaMuitasTentativas.Criar(Response, tentativa, "Muitas tentativas na troca de e-mail.", "Aguarde antes de tentar novamente.");
+    }
     [HttpGet("Permissoes")]
     [EndpointSummary("Consulta as próprias permissões efetivas (para menus, rotas e botões do frontend).")]
     [EndpointDescription("Cargo do usuário do token (id, role, nome), permissoes (do cargo e da designação de responsável pelo almoxarifado, " +
