@@ -264,6 +264,7 @@ public sealed class EventosController(ISender mediator) : ControllerBase
     }
 
     [HttpPost("{id:guid}/Participantes/{participanteId:guid}/Credito/Devolucao")]
+    [ValidateAntiForgeryToken]
     [RequerPermissao(Permissoes.EventosEditar)]
     [EndpointSummary("Gera a devolução do crédito do participante (recebido acima do valor atual da cobrança).")]
     [EndpointDescription("Corpo: motivo (1–255) e versao. Cria uma devolução pendente (Saída) do crédito, ligada à cobrança, como na issue #209; " +
